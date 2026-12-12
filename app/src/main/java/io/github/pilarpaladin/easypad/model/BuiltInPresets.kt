@@ -4,10 +4,10 @@ object BuiltInPresets {
     private fun faceCluster(south: String, east: String, north: String, west: String) =
         ControlElement.Cluster(
             id = "face_cluster",
-            cx = 0.84f,
-            cy = 0.50f,
-            width = 0.32f,
-            height = 0.32f,
+            cx = 0.835f,
+            cy = 0.49f,
+            width = 0.34f,
+            height = 0.34f,
             members = listOf(
                 ClusterMember(GamepadButton.SOUTH, south, 0f, 0.32f, 0.17f),
                 ClusterMember(GamepadButton.EAST, east, 0.32f, 0f, 0.17f),
@@ -30,7 +30,7 @@ object BuiltInPresets {
     ) = ControlElement.Cluster(
         id = "center_cluster",
         cx = 0.50f,
-        cy = 0.31f,
+        cy = 0.32f,
         width = 0.30f,
         height = 0.22f,
         members = listOf(
@@ -51,34 +51,35 @@ object BuiltInPresets {
         faceCluster: ControlElement.Cluster
     ): List<ControlElement> {
         val leftStick = if (symmetricalSticks) {
-            ControlElement.Stick("ls", 0.33f, 0.77f, 0.24f, 0.24f, StickSide.LEFT)
+            ControlElement.Stick("ls", 0.33f, 0.76f, 0.25f, 0.25f, StickSide.LEFT, throwRadius = 0.125f)
         } else {
-            ControlElement.Stick("ls", 0.17f, 0.50f, 0.24f, 0.24f, StickSide.LEFT)
+            ControlElement.Stick("ls", 0.165f, 0.49f, 0.25f, 0.25f, StickSide.LEFT, throwRadius = 0.125f)
         }
         val dpad = if (symmetricalSticks) {
-            ControlElement.Dpad("dpad", 0.17f, 0.50f, 0.24f, 0.24f)
+            ControlElement.Dpad("dpad", 0.165f, 0.49f, 0.25f, 0.25f)
         } else {
-            ControlElement.Dpad("dpad", 0.31f, 0.77f, 0.22f, 0.22f)
+            ControlElement.Dpad("dpad", 0.31f, 0.76f, 0.23f, 0.23f)
         }
         val rightStick = ControlElement.Stick(
             id = "rs",
             cx = if (symmetricalSticks) 0.67f else 0.69f,
-            cy = 0.77f,
-            width = 0.24f,
-            height = 0.24f,
-            side = StickSide.RIGHT
+            cy = 0.76f,
+            width = 0.25f,
+            height = 0.25f,
+            side = StickSide.RIGHT,
+            throwRadius = 0.125f
         )
 
         return listOf(
-            ControlElement.Trigger("lt", 0.12f, 0.13f, 0.18f, 0.11f, TriggerSide.LEFT, ltLabel),
-            ControlElement.Trigger("rt", 0.88f, 0.13f, 0.18f, 0.11f, TriggerSide.RIGHT, rtLabel),
-            ControlElement.Button("l1", 0.12f, 0.27f, 0.18f, 0.10f, GamepadButton.L1, l1Label),
-            ControlElement.Button("r1", 0.88f, 0.27f, 0.18f, 0.10f, GamepadButton.R1, r1Label),
+            ControlElement.Trigger("lt", 0.12f, 0.13f, 0.19f, 0.11f, TriggerSide.LEFT, ltLabel),
+            ControlElement.Trigger("rt", 0.88f, 0.13f, 0.19f, 0.11f, TriggerSide.RIGHT, rtLabel),
+            ControlElement.Button("l1", 0.12f, 0.27f, 0.19f, 0.10f, GamepadButton.L1, l1Label),
+            ControlElement.Button("r1", 0.88f, 0.27f, 0.19f, 0.10f, GamepadButton.R1, r1Label),
             leftStick,
             dpad,
             rightStick,
-            ControlElement.Button("l3", 0.12f, 0.83f, 0.10f, 0.10f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.88f, 0.83f, 0.10f, 0.10f, GamepadButton.R3, "R3"),
+            ControlElement.Button("l3", 0.11f, 0.83f, 0.105f, 0.105f, GamepadButton.L3, "L3"),
+            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3"),
             centerCluster,
             faceCluster
         )
@@ -88,6 +89,8 @@ object BuiltInPresets {
         id = "preset_xbox",
         name = "Xbox",
         isBuiltIn = true,
+        glyphStyle = GlyphStyle.XBOX,
+        theme = LayoutTheme.XBOX_GREEN,
         controls = buildControls(
             ltLabel = "LT",
             rtLabel = "RT",
@@ -103,6 +106,8 @@ object BuiltInPresets {
         id = "preset_playstation",
         name = "PlayStation",
         isBuiltIn = true,
+        glyphStyle = GlyphStyle.PLAYSTATION,
+        theme = LayoutTheme.PLAYSTATION_BLUE,
         controls = buildControls(
             ltLabel = "L2",
             rtLabel = "R2",
@@ -118,6 +123,8 @@ object BuiltInPresets {
         id = "preset_nintendo",
         name = "Nintendo",
         isBuiltIn = true,
+        glyphStyle = GlyphStyle.NINTENDO,
+        theme = LayoutTheme.NINTENDO_CRIMSON,
         controls = buildControls(
             ltLabel = "ZL",
             rtLabel = "ZR",

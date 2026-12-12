@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,8 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -49,20 +52,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
+import io.github.pilarpaladin.easypad.model.GyroConfig
+import io.github.pilarpaladin.easypad.model.HapticsConfig
+import io.github.pilarpaladin.easypad.model.HapticsStrength
+import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
 import kotlinx.coroutines.launch
 
 enum class ActivePanel { NONE, CONNECTION, MENU }
 
+enum class MenuPage { ROOT, LAYOUT, MOTION, HAPTICS, ABOUT }
+
 @Composable
 fun ChromeOverlay(
     connectionState: TransportConnectionState,
     activeLayout: GamepadLayout,
+    userLayouts: List<GamepadLayout> = emptyList(),
+    gyroConfig: GyroConfig,
+    isGyroAvailable: Boolean,
+    hapticsConfig: HapticsConfig,
+    isVibratorAvailable: Boolean,
+    telemetrySummary: LatencyTelemetry.TelemetrySummary?,
+    appVersionName: String,
     onSelectLayout: (GamepadLayout) -> Unit,
+    onCreateBlankLayout: (() -> Unit)? = null,
+    onDuplicateLayout: ((GamepadLayout) -> Unit)? = null,
+    onEditLayout: ((GamepadLayout) -> Unit)? = null,
+    onImportLayout: (() -> Unit)? = null,
+    onGyroConfigChanged: (GyroConfig) -> Unit,
+    onHapticsConfigChanged: (HapticsConfig) -> Unit,
+    onTestHapticPulse: (HapticsStrength) -> Unit,
+    onMenuConfirmHaptic: () -> Unit,
+    onOpenGitHub: () -> Unit,
+    onQuitApp: () -> Unit,
     onActivePanelChanged: (ActivePanel) -> Unit,
     connectionPanelContent: @Composable () -> Unit
 ) {
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
+    var menuPage by remember { mutableStateOf(MenuPage.ROOT) }
 
     // Auto-fold Connection panel when connected; keep Menu panel open
     LaunchedEffect(connectionState) {
@@ -76,7 +103,11 @@ fun ChromeOverlay(
     }
 
     BackHandler(enabled = activePanel != ActivePanel.NONE) {
-        activePanel = ActivePanel.NONE
+        if (activePanel == ActivePanel.MENU && menuPage != MenuPage.ROOT) {
+            menuPage = MenuPage.ROOT
+        } else {
+            activePanel = ActivePanel.NONE
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -107,9 +138,8 @@ fun ChromeOverlay(
             ) {
                 val (dotColor, statusText) = statusVisuals(connectionState)
                 HoldToOpenPill(
-                    label = statusText,
-                    dotColor = dotColor,
                     singleTapAllowed = anyPanelOpen,
+                    onConfirmHaptic = onMenuConfirmHaptic,
                     onToggle = {
                         activePanel = if (activePanel == ActivePanel.CONNECTION) {
                             ActivePanel.NONE
@@ -117,19 +147,36 @@ fun ChromeOverlay(
                             ActivePanel.CONNECTION
                         }
                     }
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = statusText,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 HoldToOpenPill(
-                    label = "Menu",
-                    dotColor = null,
                     singleTapAllowed = anyPanelOpen,
+                    onConfirmHaptic = onMenuConfirmHaptic,
                     onToggle = {
-                        activePanel = if (activePanel == ActivePanel.MENU) {
-                            ActivePanel.NONE
+                        if (activePanel == ActivePanel.MENU) {
+                            activePanel = ActivePanel.NONE
                         } else {
-                            ActivePanel.MENU
+                            // Reset to root page on open without mid-close flicker
+                            menuPage = MenuPage.ROOT
+                            activePanel = ActivePanel.MENU
                         }
                     }
-                )
+                ) {
+                    HamburgerIcon(modifier = Modifier.size(15.dp))
+                }
             }
 
             if (anyPanelOpen) {
@@ -150,13 +197,82 @@ fun ChromeOverlay(
                 ) {
                     when (activePanel) {
                         ActivePanel.CONNECTION -> connectionPanelContent()
-                        ActivePanel.MENU -> MenuPanelContent(
-                            activeLayout = activeLayout,
-                            onSelectLayout = {
-                                onSelectLayout(it)
-                                activePanel = ActivePanel.NONE
+                        ActivePanel.MENU -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (menuPage != MenuPage.ROOT) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { menuPage = MenuPage.ROOT }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "‹ Back",
+                                            color = Color(0xFF8AB4F8),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                when (menuPage) {
+                                    MenuPage.ROOT -> MenuRootContent(
+                                        activeLayoutName = activeLayout.name,
+                                        gyroEnabled = gyroConfig.enabled && isGyroAvailable,
+                                        hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable,
+                                        onOpenPage = { menuPage = it },
+                                        onQuitApp = {
+                                            activePanel = ActivePanel.NONE
+                                            onQuitApp()
+                                        }
+                                    )
+                                    MenuPage.LAYOUT -> LayoutMenuPage(
+                                        activeLayout = activeLayout,
+                                        userLayouts = userLayouts,
+                                        onSelectLayout = {
+                                            onSelectLayout(it)
+                                            activePanel = ActivePanel.NONE
+                                        },
+                                        onCreateBlankLayout = onCreateBlankLayout?.let { cb ->
+                                            {
+                                                activePanel = ActivePanel.NONE
+                                                cb()
+                                            }
+                                        },
+                                        onDuplicateLayout = onDuplicateLayout?.let { cb ->
+                                            { layout ->
+                                                activePanel = ActivePanel.NONE
+                                                cb(layout)
+                                            }
+                                        },
+                                        onEditLayout = onEditLayout?.let { cb ->
+                                            { layout ->
+                                                activePanel = ActivePanel.NONE
+                                                cb(layout)
+                                            }
+                                        },
+                                        onImportLayout = onImportLayout
+                                    )
+                                    MenuPage.MOTION -> MotionSettingsPanel(
+                                        config = gyroConfig,
+                                        isHardwareAvailable = isGyroAvailable,
+                                        onConfigChanged = onGyroConfigChanged
+                                    )
+                                    MenuPage.HAPTICS -> HapticsSettingsPanel(
+                                        config = hapticsConfig,
+                                        isHardwareAvailable = isVibratorAvailable,
+                                        onConfigChanged = onHapticsConfigChanged,
+                                        onTestPulse = onTestHapticPulse
+                                    )
+                                    MenuPage.ABOUT -> AboutPanel(
+                                        versionName = appVersionName,
+                                        telemetrySummary = telemetrySummary,
+                                        onOpenGitHub = onOpenGitHub
+                                    )
+                                }
                             }
-                        )
+                        }
                         ActivePanel.NONE -> {}
                     }
                 }
@@ -166,11 +282,28 @@ fun ChromeOverlay(
 }
 
 @Composable
+private fun HamburgerIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.dp.toPx()
+        val ys = listOf(size.height * 0.22f, size.height * 0.50f, size.height * 0.78f)
+        for (y in ys) {
+            drawLine(
+                color = Color.White,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
 private fun HoldToOpenPill(
-    label: String,
-    dotColor: Color?,
     singleTapAllowed: Boolean,
-    onToggle: () -> Unit
+    onConfirmHaptic: () -> Unit,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
 ) {
     val fillProgress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -205,6 +338,7 @@ private fun HoldToOpenPill(
                                 animationSpec = tween(durationMillis = 600, easing = LinearEasing)
                             )
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onConfirmHaptic()
                             onToggle()
                             fillProgress.snapTo(0f)
                         }
@@ -226,36 +360,140 @@ private fun HoldToOpenPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-            }
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
+            content()
         }
     }
 }
 
 @Composable
-private fun MenuPanelContent(
-    activeLayout: GamepadLayout,
-    onSelectLayout: (GamepadLayout) -> Unit
+private fun MenuRootContent(
+    activeLayoutName: String,
+    gyroEnabled: Boolean,
+    hapticsEnabled: Boolean,
+    onOpenPage: (MenuPage) -> Unit,
+    onQuitApp: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Built-in Presets",
-            color = Color(0xFF9AA0B0),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
+        MenuNavRow("Motion", if (gyroEnabled) "On" else "Off") { onOpenPage(MenuPage.MOTION) }
+        MenuNavRow("Haptics", if (hapticsEnabled) "On" else "Off") { onOpenPage(MenuPage.HAPTICS) }
+        MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }
+        MenuNavRow("Quit", "Disconnect & Exit", accentColor = Color(0xFF9AA0B0)) { onQuitApp() }
+    }
+}
+
+@Composable
+private fun MenuNavRow(
+    title: String,
+    trailing: String,
+    accentColor: Color = Color(0xFF8AB4F8),
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF23262F))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text("$trailing ›", color = accentColor, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun LayoutMenuPage(
+    activeLayout: GamepadLayout,
+    userLayouts: List<GamepadLayout>,
+    onSelectLayout: (GamepadLayout) -> Unit,
+    onCreateBlankLayout: (() -> Unit)?,
+    onDuplicateLayout: ((GamepadLayout) -> Unit)?,
+    onEditLayout: ((GamepadLayout) -> Unit)?,
+    onImportLayout: (() -> Unit)?
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!activeLayout.isBuiltIn && onEditLayout != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF2B4162))
+                    .clickable { onEditLayout(activeLayout) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text("Edit \"${activeLayout.name}\"", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (onCreateBlankLayout != null || onDuplicateLayout != null || onImportLayout != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (onDuplicateLayout != null) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF23262F))
+                            .clickable { onDuplicateLayout(activeLayout) }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("Duplicate", color = Color(0xFF8AB4F8), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (onCreateBlankLayout != null) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF23262F))
+                            .clickable { onCreateBlankLayout() }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("New Blank", color = Color(0xFF8AB4F8), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (onImportLayout != null) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF23262F))
+                            .clickable { onImportLayout() }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("Import", color = Color(0xFF8AB4F8), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        if (userLayouts.isNotEmpty()) {
+            Text("Custom Layouts", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            userLayouts.forEach { custom ->
+                val selected = custom.id == activeLayout.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) Color(0xFF2D3548) else Color(0xFF23262F))
+                        .clickable { onSelectLayout(custom) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(custom.name, color = Color.White, fontSize = 14.sp)
+                    if (selected) Text("Active", color = Color(0xFF8AB4F8), fontSize = 12.sp)
+                }
+            }
+        }
+
+        Text("Built-in Presets (Read-Only)", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         BuiltInPresets.ALL.forEach { preset ->
             val selected = preset.id == activeLayout.id
             Row(

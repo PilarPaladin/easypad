@@ -31,7 +31,8 @@ object ClusterResolver {
         var bestNearest: GamepadButton? = null
         var bestNearestDist = Float.MAX_VALUE
 
-        for (m in members) {
+        for (i in members.indices) {
+            val m = members[i]
             val mx = centerX + m.relX * widthPx
             val my = centerY + m.relY * heightPx
             val r = m.relRadius * minDim
@@ -78,6 +79,26 @@ object ClusterResolver {
             5 -> HatDirection.SOUTH_WEST
             6 -> HatDirection.WEST
             else -> HatDirection.NORTH_WEST
+        }
+    }
+
+    /**
+     * Resolves 4 separate directional buttons into one logical HatDirection.
+     * Opposing simultaneous presses (Up+Down or Left+Right) cancel cleanly to neutral.
+     */
+    fun resolveFourButtons(up: Boolean, down: Boolean, left: Boolean, right: Boolean): HatDirection {
+        val vert = (if (up) -1 else 0) + (if (down) 1 else 0)
+        val horiz = (if (left) -1 else 0) + (if (right) 1 else 0)
+        return when {
+            vert < 0 && horiz == 0 -> HatDirection.NORTH
+            vert < 0 && horiz > 0 -> HatDirection.NORTH_EAST
+            vert == 0 && horiz > 0 -> HatDirection.EAST
+            vert > 0 && horiz > 0 -> HatDirection.SOUTH_EAST
+            vert > 0 && horiz == 0 -> HatDirection.SOUTH
+            vert > 0 && horiz < 0 -> HatDirection.SOUTH_WEST
+            vert == 0 && horiz < 0 -> HatDirection.WEST
+            vert < 0 && horiz < 0 -> HatDirection.NORTH_WEST
+            else -> HatDirection.CENTER
         }
     }
 }

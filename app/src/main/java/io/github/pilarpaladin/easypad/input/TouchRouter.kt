@@ -1,9 +1,12 @@
 package io.github.pilarpaladin.easypad.input
 
 import io.github.pilarpaladin.easypad.model.ControlElement
+import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadState
 import io.github.pilarpaladin.easypad.model.HatDirection
+import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
+import io.github.pilarpaladin.easypad.model.TriggerMode
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.transport.HidDescriptor
 import kotlin.math.hypot
@@ -13,11 +16,24 @@ data class ResolvedControl(
     val cx: Float,
     val cy: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    /** Pixel throw radius for sticks (decoupled from dynamic spawn rectangle). */
+    val throwRadiusPx: Float = minOf(width, height) * 0.5f
 ) {
+    val isBackgroundDynamicZone: Boolean
+        get() = element is ControlElement.Stick && element.mode == StickMode.DYNAMIC
+
     fun contains(px: Float, py: Float): Boolean {
         return when (element) {
-            is ControlElement.Stick, is ControlElement.Button -> {
+            is ControlElement.Stick -> {
+                if (element.mode == StickMode.DYNAMIC) {
+                    px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
+                        py in (cy - height * 0.5f)..(cy + height * 0.5f)
+                } else {
+                    hypot(px - cx, py - cy) <= minOf(width, height) * 0.5f
+                }
+            }
+            is ControlElement.Button -> {
                 val r = minOf(width, height) * 0.5f
                 if (width > height * 1.25f) {
                     px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
@@ -26,7 +42,8 @@ data class ResolvedControl(
                     hypot(px - cx, py - cy) <= r
                 }
             }
-            is ControlElement.Dpad, is ControlElement.Trigger, is ControlElement.Cluster -> {
+            is ControlElement.Dpad, is ControlElement.DpadButton,
+            is ControlElement.Trigger, is ControlElement.Cluster -> {
                 px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
                     py in (cy - height * 0.5f)..(cy + height * 0.5f)
             }
@@ -35,20 +52,59 @@ data class ResolvedControl(
 }
 
 /**
- * Allocation-free sticky multi-touch router:
- * - Tracks up to MAX_POINTERS simultaneous fingers in primitive parallel arrays.
- * - Binds pointer IDs on down to all matching controls via a 64-bit control mask (supporting intentional overlap chords).
- * - Retains sticky ownership until pointer up/cancel.
- * - Supports batched ACTION_MOVE coordinate updates before a single recomputeState() pass.
+ * Read-only visual snapshot of an active dynamic stick (no allocations on hot path when mutated in place).
+ */
+class DynamicStickVisualState {
+    var active: Boolean = false
+    var controlIndex: Int = -1
+    var anchorX: Float = 0f
+    var anchorY: Float = 0f
+    var capX: Float = 0f
+    var capY: Float = 0f
+    var throwRadiusPx: Float = 0f
+}
+
+/**
+ * Read-only visual snapshot of an active progressive trigger readout pill.
+ */
+class ProgressiveTriggerVisualState {
+    var active: Boolean = false
+    var controlIndex: Int = -1
+    var rawValue: Int = 0
+}
+
+/**
+ * Allocation-free sticky multi-touch router supporting:
+ * - Fixed and Dynamic (floating stationary-anchor) thumbsticks with background hit-yielding & single-finger exclusivity
+ * - Digital and Progressive (edge-adaptive) triggers with live raw readout state
+ * - 8-way Cross D-pad and 4-Button D-pad (opposing-arm cancellation + cross-over-arms priority)
+ * - Zero-dead-spot button clusters and intentional overlap chords
+ * - Haptic edge flags (digital presses, D-pad changes, stick rim hits, progressive trigger notches)
  */
 class TouchRouter {
     private val pointerActive = BooleanArray(MAX_POINTERS)
     private val pointerIds = IntArray(MAX_POINTERS)
     private val pointerX = FloatArray(MAX_POINTERS)
     private val pointerY = FloatArray(MAX_POINTERS)
+    private val pointerDownX = FloatArray(MAX_POINTERS)
+    private val pointerDownY = FloatArray(MAX_POINTERS)
     private val pointerControlMask = LongArray(MAX_POINTERS)
 
     private var activeControls: List<ResolvedControl> = emptyList()
+    private var surfaceWidthPx: Float = 1920f
+    private var surfaceHeightPx: Float = 1080f
+
+    // Pre-allocated visual state holders for dynamic sticks & progressive triggers
+    val leftDynamicStick = DynamicStickVisualState()
+    val rightDynamicStick = DynamicStickVisualState()
+    val leftProgressiveTrigger = ProgressiveTriggerVisualState()
+    val rightProgressiveTrigger = ProgressiveTriggerVisualState()
+
+    // Track previous rim/notch state for subtle analog haptics
+    private var prevLeftStickAtRim = false
+    private var prevRightStickAtRim = false
+    private var prevLeftTriggerNotch = 0
+    private var prevRightTriggerNotch = 0
 
     var currentState: GamepadState = GamepadState.NEUTRAL
         private set
@@ -56,15 +112,19 @@ class TouchRouter {
     var lastChangeWasDigitalEdge: Boolean = false
         private set
 
-    fun setControls(controls: List<ResolvedControl>) {
+    var lastTriggeredDigitalHaptic: Boolean = false
+        private set
+
+    var lastTriggeredAnalogHaptic: Boolean = false
+        private set
+
+    fun setControls(controls: List<ResolvedControl>, surfaceWidth: Float = surfaceWidthPx, surfaceHeight: Float = surfaceHeightPx) {
         activeControls = controls
+        surfaceWidthPx = surfaceWidth.coerceAtLeast(1f)
+        surfaceHeightPx = surfaceHeight.coerceAtLeast(1f)
         reset()
     }
 
-    /**
-     * Binds a newly touched pointer to all controls containing (px, py).
-     * Returns true if the logical state changed.
-     */
     fun onPointerDown(
         pointerId: Int,
         px: Float,
@@ -72,15 +132,43 @@ class TouchRouter {
         controls: List<ResolvedControl> = activeControls
     ): Boolean {
         activeControls = controls
-        var hitMask = 0L
         val limit = minOf(controls.size, 64)
+
+        // First pass: check foreground (non-dynamic-zone) controls
+        var foregroundMask = 0L
+        var dynamicMask = 0L
         for (i in 0 until limit) {
-            if (controls[i].contains(px, py)) {
-                hitMask = hitMask or (1L shl i)
+            val rc = controls[i]
+            if (rc.contains(px, py)) {
+                if (rc.isBackgroundDynamicZone) {
+                    dynamicMask = dynamicMask or (1L shl i)
+                } else {
+                    foregroundMask = foregroundMask or (1L shl i)
+                }
             }
         }
+
+        // Dynamic stick zones always yield hit priority to any regular control drawn inside/on top of them
+        var hitMask = if (foregroundMask != 0L) {
+            foregroundMask
+        } else {
+            // Single-finger exclusivity per dynamic zone: first finger wins
+            var filteredDynamic = 0L
+            var rem = dynamicMask
+            while (rem != 0L) {
+                val bitIdx = java.lang.Long.numberOfTrailingZeros(rem)
+                rem = rem and (rem - 1L)
+                if (!isControlAlreadyBound(bitIdx)) {
+                    filteredDynamic = filteredDynamic or (1L shl bitIdx)
+                }
+            }
+            filteredDynamic
+        }
+
         if (hitMask == 0L) {
             lastChangeWasDigitalEdge = false
+            lastTriggeredDigitalHaptic = false
+            lastTriggeredAnalogHaptic = false
             return false
         }
 
@@ -89,6 +177,8 @@ class TouchRouter {
         }
         if (slot < 0) {
             lastChangeWasDigitalEdge = false
+            lastTriggeredDigitalHaptic = false
+            lastTriggeredAnalogHaptic = false
             return false
         }
 
@@ -96,15 +186,13 @@ class TouchRouter {
         pointerIds[slot] = pointerId
         pointerX[slot] = px
         pointerY[slot] = py
+        pointerDownX[slot] = px
+        pointerDownY[slot] = py
         pointerControlMask[slot] = hitMask
 
         return recomputeAndDiff()
     }
 
-    /**
-     * Updates a bound pointer's coordinates without recomputing yet (for batching ACTION_MOVE).
-     * Returns true if the pointer is actively bound.
-     */
     fun updatePointerPosition(pointerId: Int, px: Float, py: Float): Boolean {
         val slot = findSlotForId(pointerId)
         if (slot < 0) return false
@@ -113,31 +201,24 @@ class TouchRouter {
         return true
     }
 
-    /**
-     * Recomputes gamepad state after one or more updatePointerPosition calls.
-     * Returns true if the logical state changed.
-     */
     fun commitPointerMoves(): Boolean = recomputeAndDiff()
 
-    /**
-     * Convenience single-pointer move (updates position and recomputes immediately).
-     */
     fun onPointerMove(pointerId: Int, px: Float, py: Float): Boolean {
         if (!updatePointerPosition(pointerId, px, py)) {
             lastChangeWasDigitalEdge = false
+            lastTriggeredDigitalHaptic = false
+            lastTriggeredAnalogHaptic = false
             return false
         }
         return recomputeAndDiff()
     }
 
-    /**
-     * Releases a pointer and recomputes state.
-     * Returns true if the logical state changed.
-     */
     fun onPointerUp(pointerId: Int): Boolean {
         val slot = findSlotForId(pointerId)
         if (slot < 0) {
             lastChangeWasDigitalEdge = false
+            lastTriggeredDigitalHaptic = false
+            lastTriggeredAnalogHaptic = false
             return false
         }
         pointerActive[slot] = false
@@ -150,9 +231,27 @@ class TouchRouter {
             pointerActive[i] = false
             pointerControlMask[i] = 0L
         }
+        leftDynamicStick.active = false
+        rightDynamicStick.active = false
+        leftProgressiveTrigger.active = false
+        rightProgressiveTrigger.active = false
+        prevLeftStickAtRim = false
+        prevRightStickAtRim = false
+        prevLeftTriggerNotch = 0
+        prevRightTriggerNotch = 0
         currentState = GamepadState.NEUTRAL
         lastChangeWasDigitalEdge = true
+        lastTriggeredDigitalHaptic = false
+        lastTriggeredAnalogHaptic = false
         return GamepadState.NEUTRAL
+    }
+
+    private fun isControlAlreadyBound(controlIndex: Int): Boolean {
+        val bit = 1L shl controlIndex
+        for (i in 0 until MAX_POINTERS) {
+            if (pointerActive[i] && (pointerControlMask[i] and bit) != 0L) return true
+        }
+        return false
     }
 
     private fun findSlotForId(pointerId: Int): Int {
@@ -176,8 +275,23 @@ class TouchRouter {
         var ry = 0f
         var lt = 0f
         var rt = 0f
-        var hat = HatDirection.CENTER
+        var crossTouched = false
+        var crossHat = HatDirection.CENTER
+        var dpadUp = false
+        var dpadDown = false
+        var dpadLeft = false
+        var dpadRight = false
         var mask = 0
+
+        var leftRimNow = false
+        var rightRimNow = false
+        var leftProgRaw = 0
+        var rightProgRaw = 0
+
+        leftDynamicStick.active = false
+        rightDynamicStick.active = false
+        leftProgressiveTrigger.active = false
+        rightProgressiveTrigger.active = false
 
         val controls = activeControls
         val limit = minOf(controls.size, 64)
@@ -188,6 +302,8 @@ class TouchRouter {
             if (boundMask == 0L) continue
             val px = pointerX[slot]
             val py = pointerY[slot]
+            val downX = pointerDownX[slot]
+            val downY = pointerDownY[slot]
 
             var remaining = boundMask
             while (remaining != 0L) {
@@ -200,7 +316,33 @@ class TouchRouter {
                         mask = mask or (1 shl el.button.bitIndex)
                     }
                     is ControlElement.Trigger -> {
-                        if (el.side == TriggerSide.LEFT) lt = 1f else rt = 1f
+                        if (el.mode == TriggerMode.PROGRESSIVE) {
+                            val raw = ProgressiveTriggerMath.evaluateRaw(
+                                startX = downX,
+                                startY = downY,
+                                currentX = px,
+                                currentY = py,
+                                controlMinDimPx = minOf(rc.width, rc.height),
+                                surfaceWidthPx = surfaceWidthPx,
+                                surfaceHeightPx = surfaceHeightPx
+                            )
+                            val norm = ProgressiveTriggerMath.rawToNormalized(raw)
+                            if (el.side == TriggerSide.LEFT) {
+                                lt = norm
+                                leftProgRaw = raw
+                                leftProgressiveTrigger.active = true
+                                leftProgressiveTrigger.controlIndex = bitIndex
+                                leftProgressiveTrigger.rawValue = raw
+                            } else {
+                                rt = norm
+                                rightProgRaw = raw
+                                rightProgressiveTrigger.active = true
+                                rightProgressiveTrigger.controlIndex = bitIndex
+                                rightProgressiveTrigger.rawValue = raw
+                            }
+                        } else {
+                            if (el.side == TriggerSide.LEFT) lt = 1f else rt = 1f
+                        }
                     }
                     is ControlElement.Cluster -> {
                         val btn = ClusterResolver.resolveMember(
@@ -211,58 +353,135 @@ class TouchRouter {
                         }
                     }
                     is ControlElement.Dpad -> {
+                        crossTouched = true
                         val dir = ClusterResolver.resolveDpadCross(
                             px, py, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.5f
                         )
                         if (dir != HatDirection.CENTER) {
-                            hat = dir
+                            crossHat = dir
+                        }
+                    }
+                    is ControlElement.DpadButton -> {
+                        when (el.arm) {
+                            DpadArm.UP -> dpadUp = true
+                            DpadArm.DOWN -> dpadDown = true
+                            DpadArm.LEFT -> dpadLeft = true
+                            DpadArm.RIGHT -> dpadRight = true
                         }
                     }
                     is ControlElement.Stick -> {
-                        val radius = minOf(rc.width, rc.height) * 0.5f
-                        val dx = px - rc.cx
-                        val dy = py - rc.cy
-                        val dist = hypot(dx, dy)
-                        val nx: Float
-                        val ny: Float
-                        if (dist > radius && dist > 0f) {
-                            nx = dx / dist
-                            ny = dy / dist
-                        } else if (radius > 0f) {
-                            nx = dx / radius
-                            ny = dy / radius
+                        if (el.mode == StickMode.DYNAMIC) {
+                            val out = DynamicStickMath.evaluate(
+                                px = px,
+                                py = py,
+                                anchorX = downX,
+                                anchorY = downY,
+                                throwRadiusPx = rc.throwRadiusPx
+                            )
+                            if (el.side == StickSide.LEFT) {
+                                lx = out.x
+                                ly = out.y
+                                leftRimNow = out.atOuterRim
+                                leftDynamicStick.active = true
+                                leftDynamicStick.controlIndex = bitIndex
+                                leftDynamicStick.anchorX = downX
+                                leftDynamicStick.anchorY = downY
+                                leftDynamicStick.capX = out.clampedCapX
+                                leftDynamicStick.capY = out.clampedCapY
+                                leftDynamicStick.throwRadiusPx = rc.throwRadiusPx
+                            } else {
+                                rx = out.x
+                                ry = out.y
+                                rightRimNow = out.atOuterRim
+                                rightDynamicStick.active = true
+                                rightDynamicStick.controlIndex = bitIndex
+                                rightDynamicStick.anchorX = downX
+                                rightDynamicStick.anchorY = downY
+                                rightDynamicStick.capX = out.clampedCapX
+                                rightDynamicStick.capY = out.clampedCapY
+                                rightDynamicStick.throwRadiusPx = rc.throwRadiusPx
+                            }
                         } else {
-                            nx = 0f
-                            ny = 0f
-                        }
-                        if (el.side == StickSide.LEFT) {
-                            lx = nx.coerceIn(-1f, 1f)
-                            ly = ny.coerceIn(-1f, 1f)
-                        } else {
-                            rx = nx.coerceIn(-1f, 1f)
-                            ry = ny.coerceIn(-1f, 1f)
+                            val radius = minOf(rc.width, rc.height) * 0.5f
+                            val dx = px - rc.cx
+                            val dy = py - rc.cy
+                            val dist = hypot(dx, dy)
+                            val nx: Float
+                            val ny: Float
+                            val atRim = radius > 0f && dist >= radius * 0.99f
+                            if (dist > radius && dist > 0f) {
+                                nx = dx / dist
+                                ny = dy / dist
+                            } else if (radius > 0f) {
+                                nx = dx / radius
+                                ny = dy / radius
+                            } else {
+                                nx = 0f
+                                ny = 0f
+                            }
+                            if (el.side == StickSide.LEFT) {
+                                lx = nx.coerceIn(-1f, 1f)
+                                ly = ny.coerceIn(-1f, 1f)
+                                leftRimNow = atRim
+                            } else {
+                                rx = nx.coerceIn(-1f, 1f)
+                                ry = ny.coerceIn(-1f, 1f)
+                                rightRimNow = atRim
+                            }
                         }
                     }
                 }
             }
         }
 
+        // Cross D-pad takes precedence over individual 4-button arms if actively touched
+        val hat = if (crossTouched) {
+            crossHat
+        } else {
+            ClusterResolver.resolveFourButtons(dpadUp, dpadDown, dpadLeft, dpadRight)
+        }
+
+        // Detect subtle analog haptics (entering outer stick rim or crossing progressive trigger notches)
+        val leftNotchNow = if (leftProgRaw > 0) ProgressiveTriggerMath.notchBucket(leftProgRaw) else 0
+        val rightNotchNow = if (rightProgRaw > 0) ProgressiveTriggerMath.notchBucket(rightProgRaw) else 0
+        val analogTick =
+            (leftRimNow && !prevLeftStickAtRim) ||
+            (rightRimNow && !prevRightStickAtRim) ||
+            (leftProgRaw > 0 && leftNotchNow != prevLeftTriggerNotch) ||
+            (rightProgRaw > 0 && rightNotchNow != prevRightTriggerNotch)
+        prevLeftStickAtRim = leftRimNow
+        prevRightStickAtRim = rightRimNow
+        prevLeftTriggerNotch = leftNotchNow
+        prevRightTriggerNotch = rightNotchNow
+
         val prev = currentState
-        if (prev.leftStickX == lx &&
-            prev.leftStickY == ly &&
-            prev.rightStickX == rx &&
-            prev.rightStickY == ry &&
-            prev.leftTrigger == lt &&
-            prev.rightTrigger == rt &&
-            prev.hatDirection == hat &&
-            prev.buttonsMask == mask
-        ) {
+        val stateChanged = prev.leftStickX != lx ||
+            prev.leftStickY != ly ||
+            prev.rightStickX != rx ||
+            prev.rightStickY != ry ||
+            prev.leftTrigger != lt ||
+            prev.rightTrigger != rt ||
+            prev.hatDirection != hat ||
+            prev.buttonsMask != mask
+
+        if (!stateChanged) {
             lastChangeWasDigitalEdge = false
-            return false
+            lastTriggeredDigitalHaptic = false
+            lastTriggeredAnalogHaptic = analogTick
+            // Return true if dynamic stick spawned/dismissed visually even at neutral (0,0)
+            return leftDynamicStick.active || rightDynamicStick.active
         }
 
         val next = GamepadState(lx, ly, rx, ry, lt, rt, hat, mask)
+        val newlyPressedButtons = (next.buttonsMask and prev.buttonsMask.inv()) != 0
+        val hatChangedToDirection = next.hatDirection != prev.hatDirection && next.hatDirection != HatDirection.CENTER
+        val triggerPressedNow =
+            (!HidDescriptor.isTriggerDigitallyPressed(prev.leftTrigger) && HidDescriptor.isTriggerDigitallyPressed(next.leftTrigger)) ||
+            (!HidDescriptor.isTriggerDigitallyPressed(prev.rightTrigger) && HidDescriptor.isTriggerDigitallyPressed(next.rightTrigger))
+
         lastChangeWasDigitalEdge = hasDigitalEdge(prev, next)
+        lastTriggeredDigitalHaptic = newlyPressedButtons || hatChangedToDirection || triggerPressedNow
+        lastTriggeredAnalogHaptic = analogTick
         currentState = next
         return true
     }

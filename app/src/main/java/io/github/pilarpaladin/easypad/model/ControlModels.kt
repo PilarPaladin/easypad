@@ -18,6 +18,75 @@ enum class TriggerMode { DIGITAL, PROGRESSIVE }
 enum class DpadStyle { CROSS_8_WAY, FOUR_BUTTONS }
 
 @Serializable
+enum class DpadArm { UP, DOWN, LEFT, RIGHT }
+
+@Serializable
+enum class GlyphStyle { XBOX, PLAYSTATION, NINTENDO, MINIMAL_TEXT }
+
+@Serializable
+data class LayoutTheme(
+    val restFillArgb: Int = 0xFF2A2C34.toInt(),
+    val pressedFillArgb: Int = 0xFF4285F4.toInt(),
+    val strokeArgb: Int = 0xFF787D8C.toInt()
+) {
+    companion object {
+        val DEFAULT = LayoutTheme()
+        val XBOX_GREEN = LayoutTheme(
+            restFillArgb = 0xFF232825.toInt(),
+            pressedFillArgb = 0xFF107C10.toInt(),
+            strokeArgb = 0xFF6B8572.toInt()
+        )
+        val PLAYSTATION_BLUE = LayoutTheme(
+            restFillArgb = 0xFF232634.toInt(),
+            pressedFillArgb = 0xFF2E6DB4.toInt(),
+            strokeArgb = 0xFF6F7E9B.toInt()
+        )
+        val NINTENDO_CRIMSON = LayoutTheme(
+            restFillArgb = 0xFF2E2326.toInt(),
+            pressedFillArgb = 0xFFE60012.toInt(),
+            strokeArgb = 0xFF9B6F76.toInt()
+        )
+        val AMBER_NOIR = LayoutTheme(
+            restFillArgb = 0xFF282520.toInt(),
+            pressedFillArgb = 0xFFF59E0B.toInt(),
+            strokeArgb = 0xFF94836B.toInt()
+        )
+        val CYAN_SLATE = LayoutTheme(
+            restFillArgb = 0xFF1F2A30.toInt(),
+            pressedFillArgb = 0xFF06B6D4.toInt(),
+            strokeArgb = 0xFF648894.toInt()
+        )
+        val VIOLET_DARK = LayoutTheme(
+            restFillArgb = 0xFF272233.toInt(),
+            pressedFillArgb = 0xFF8B5CF6.toInt(),
+            strokeArgb = 0xFF7F719B.toInt()
+        )
+
+        val PRESETS: List<Pair<String, LayoutTheme>> = listOf(
+            "Cobalt" to DEFAULT,
+            "Emerald" to XBOX_GREEN,
+            "Sapphire" to PLAYSTATION_BLUE,
+            "Crimson" to NINTENDO_CRIMSON,
+            "Amber" to AMBER_NOIR,
+            "Cyan" to CYAN_SLATE,
+            "Violet" to VIOLET_DARK
+        )
+
+        /**
+         * Lenient hex parser accepting "#RRGGBB", "RRGGBB", "#AARRGGBB", or "AARRGGBB".
+         */
+        fun parseHexColorOrNull(raw: String): Int? {
+            val cleaned = raw.trim().removePrefix("#")
+            return when (cleaned.length) {
+                6 -> cleaned.toLongOrNull(16)?.let { (0xFF000000L or it).toInt() }
+                8 -> cleaned.toLongOrNull(16)?.toInt()
+                else -> null
+            }
+        }
+    }
+}
+
+@Serializable
 data class ClusterMember(
     val button: GamepadButton,
     val label: String,
@@ -29,9 +98,9 @@ data class ClusterMember(
 @Serializable
 sealed interface ControlElement {
     val id: String
-    val cx: Float // normalized [0, 1]
-    val cy: Float // normalized [0, 1]
-    val width: Float // normalized to layout unit
+    val cx: Float // normalized [0, 1] of viewport width
+    val cy: Float // normalized [0, 1] of viewport height
+    val width: Float // normalized to aspect-capped layout unit
     val height: Float
 
     @Serializable
@@ -42,7 +111,9 @@ sealed interface ControlElement {
         override val width: Float,
         override val height: Float,
         val side: StickSide,
-        val mode: StickMode = StickMode.FIXED
+        val mode: StickMode = StickMode.FIXED,
+        /** Decoupled throw radius (normalized to layout unit) preserved across Fixed/Dynamic toggles. */
+        val throwRadius: Float = 0.12f
     ) : ControlElement
 
     @Serializable
@@ -53,6 +124,16 @@ sealed interface ControlElement {
         override val width: Float,
         override val height: Float,
         val style: DpadStyle = DpadStyle.CROSS_8_WAY
+    ) : ControlElement
+
+    @Serializable
+    data class DpadButton(
+        override val id: String,
+        override val cx: Float,
+        override val cy: Float,
+        override val width: Float,
+        override val height: Float,
+        val arm: DpadArm
     ) : ControlElement
 
     @Serializable
@@ -94,5 +175,18 @@ data class GamepadLayout(
     val id: String,
     val name: String,
     val isBuiltIn: Boolean = false,
-    val controls: List<ControlElement>
-)
+    val controls: List<ControlElement>,
+    val glyphStyle: GlyphStyle = GlyphStyle.XBOX,
+    val theme: LayoutTheme = LayoutTheme.DEFAULT,
+    val opacity: Float = 1.0f
+) {
+    fun clampedOpacity(): Float = clampOpacity(opacity)
+
+    companion object {
+        const val MIN_OPACITY = 0.25f
+        const val MAX_OPACITY = 1.0f
+        val OPACITY_STEPS = listOf(1.0f, 0.85f, 0.70f, 0.55f, 0.40f, 0.25f)
+
+        fun clampOpacity(value: Float): Float = value.coerceIn(MIN_OPACITY, MAX_OPACITY)
+    }
+}

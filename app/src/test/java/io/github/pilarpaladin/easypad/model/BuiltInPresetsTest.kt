@@ -49,6 +49,7 @@ class BuiltInPresetsTest {
                     is ControlElement.Stick -> sticks.add(el.side)
                     is ControlElement.Trigger -> triggers.add(el.side)
                     is ControlElement.Dpad -> hasDpad = true
+                    is ControlElement.DpadButton -> hasDpad = true
                 }
             }
 

@@ -360,6 +360,10 @@ class BluetoothHidService : Service(), GamepadTransport {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        quitAndTeardown()
+    }
+
+    fun quitAndTeardown() {
         teardown()
         stopSelf()
     }

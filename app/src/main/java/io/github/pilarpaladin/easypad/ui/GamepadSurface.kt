@@ -3,8 +3,10 @@ package io.github.pilarpaladin.easypad.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -12,12 +14,19 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
+import io.github.pilarpaladin.easypad.input.DynamicStickVisualState
+import io.github.pilarpaladin.easypad.input.GyroAimMapper
+import io.github.pilarpaladin.easypad.input.ProgressiveTriggerVisualState
 import io.github.pilarpaladin.easypad.input.ResolvedControl
 import io.github.pilarpaladin.easypad.input.TouchRouter
 import io.github.pilarpaladin.easypad.model.ControlElement
+import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GamepadState
+import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HatDirection
+import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.transport.GamepadTransport
@@ -26,7 +35,11 @@ import io.github.pilarpaladin.easypad.transport.GamepadTransport
 fun GamepadSurface(
     layout: GamepadLayout,
     transport: GamepadTransport?,
+    haptics: LocalHapticsEngine?,
+    gyroConfig: GyroConfig,
+    gyroDelta: GyroAimMapper.GyroDelta,
     resetNonce: Int = 0,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -34,6 +47,9 @@ fun GamepadSurface(
         factory = { context -> GamepadView(context) },
         update = { view ->
             view.transport = transport
+            view.haptics = haptics
+            view.interactive = interactive
+            view.updateGyro(gyroConfig, gyroDelta)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
             }
@@ -47,41 +63,52 @@ fun GamepadSurface(
 
 private class GamepadView(context: Context) : View(context) {
     var transport: GamepadTransport? = null
+    var haptics: LocalHapticsEngine? = null
+    var interactive: Boolean = true
     var gamepadLayout: GamepadLayout? = null
         private set
     var lastResetNonce: Int = 0
 
     private val router = TouchRouter()
+    private val glyphDrawer = VectorGlyphDrawer()
     private var resolvedControls: List<ResolvedControl> = emptyList()
-    private var currentState: GamepadState = GamepadState.NEUTRAL
+    private var touchState: GamepadState = GamepadState.NEUTRAL
+    private var effectiveState: GamepadState = GamepadState.NEUTRAL
+    private var gyroConfig: GyroConfig = GyroConfig()
+    private var gyroDelta: GyroAimMapper.GyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
 
-    // Pre-allocated paints for zero-allocation 120 Hz rendering
+    // Pre-allocated paints & scratch rects for zero-allocation 120 Hz rendering
     private val bgPaint = Paint().apply { color = Color.rgb(18, 18, 22) }
-    private val fillRestPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(42, 44, 52)
-        style = Paint.Style.FILL
-    }
-    private val fillPressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(66, 133, 244)
-        style = Paint.Style.FILL
-    }
+    private val fillRestPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val fillPressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(120, 125, 140)
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
+    private val dynamicZonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+        pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
+    }
     private val shaftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(90, 95, 110)
         style = Paint.Style.STROKE
         strokeWidth = 8f
         strokeCap = Paint.Cap.ROUND
     }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 24, 26, 34)
+        style = Paint.Style.FILL
+    }
+    private val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
+    private val scratchRect = RectF()
     private val exclusionRects = listOf(Rect(), Rect())
+
+    private var restLabelColor: Int = Color.WHITE
+    private var pressedLabelColor: Int = Color.WHITE
 
     init {
         isFocusable = true
@@ -91,17 +118,51 @@ private class GamepadView(context: Context) : View(context) {
     fun setGamepadLayout(newLayout: GamepadLayout) {
         val hadPrevious = gamepadLayout != null
         gamepadLayout = newLayout
-        currentState = router.reset()
-        if (hadPrevious) {
+        applyThemePaints(newLayout)
+        touchState = router.reset()
+        effectiveState = GamepadState.NEUTRAL
+        if (hadPrevious && interactive) {
             transport?.flushNeutral()
         }
         resolveControls()
         invalidate()
     }
 
+    fun updateGyro(newConfig: GyroConfig, newDelta: GyroAimMapper.GyroDelta) {
+        val changed = gyroConfig != newConfig || gyroDelta != newDelta
+        gyroConfig = newConfig
+        gyroDelta = newDelta
+        if (changed && interactive) {
+            val blended = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
+            if (blended != effectiveState) {
+                effectiveState = blended
+                transport?.submitState(effectiveState, 0L, false)
+                invalidate()
+            }
+        }
+    }
+
     fun resetInputState() {
-        currentState = router.reset()
+        touchState = router.reset()
+        gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+        effectiveState = GamepadState.NEUTRAL
         invalidate()
+    }
+
+    private fun applyThemePaints(layout: GamepadLayout) {
+        val theme = layout.theme
+        fillRestPaint.color = theme.restFillArgb
+        fillPressedPaint.color = theme.pressedFillArgb
+        strokePaint.color = theme.strokeArgb
+        dynamicZonePaint.color = Color.argb(
+            110,
+            Color.red(theme.strokeArgb),
+            Color.green(theme.strokeArgb),
+            Color.blue(theme.strokeArgb)
+        )
+        shaftPaint.color = theme.strokeArgb
+        restLabelColor = VectorGlyphDrawer.contrastColorFor(theme.restFillArgb)
+        pressedLabelColor = VectorGlyphDrawer.contrastColorFor(theme.pressedFillArgb)
     }
 
     override fun onAttachedToWindow() {
@@ -116,7 +177,6 @@ private class GamepadView(context: Context) : View(context) {
         resolveControls()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val density = resources.displayMetrics.density
-            // Respect Android's 200dp per-edge cap, centered vertically over the primary bezel controls
             val maxStripHeight = (200f * density).toInt().coerceAtMost(h)
             val top = ((h - maxStripHeight) / 2).coerceAtLeast(0)
             val bottom = (top + maxStripHeight).coerceAtMost(h)
@@ -132,21 +192,33 @@ private class GamepadView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        // Aspect-capped layout unit (16:9 reference)
         val unit = minOf(h, w * 9f / 16f)
         resolvedControls = l.controls.map { el ->
+            val cw = el.width * unit
+            val ch = el.height * unit
+            val throwPx = if (el is ControlElement.Stick) {
+                if (el.mode == StickMode.DYNAMIC) {
+                    (el.throwRadius * unit).coerceAtLeast(36f)
+                } else {
+                    minOf(cw, ch) * 0.5f
+                }
+            } else {
+                minOf(cw, ch) * 0.5f
+            }
             ResolvedControl(
                 element = el,
                 cx = el.cx * w,
                 cy = el.cy * h,
-                width = el.width * unit,
-                height = el.height * unit
+                width = cw,
+                height = ch,
+                throwRadiusPx = throwPx
             )
         }
-        router.setControls(resolvedControls)
+        router.setControls(resolvedControls, w, h)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!interactive) return false
         val action = event.actionMasked
         val idx = event.actionIndex
         var changed = false
@@ -155,7 +227,7 @@ private class GamepadView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val id = event.getPointerId(idx)
                 changed = router.onPointerDown(id, event.getX(idx), event.getY(idx), resolvedControls)
-                if (changed) currentState = router.currentState
+                if (changed) touchState = router.currentState
             }
             MotionEvent.ACTION_MOVE -> {
                 var anyBoundMoved = false
@@ -167,23 +239,29 @@ private class GamepadView(context: Context) : View(context) {
                 }
                 if (anyBoundMoved) {
                     changed = router.commitPointerMoves()
-                    if (changed) currentState = router.currentState
+                    if (changed) touchState = router.currentState
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = event.getPointerId(idx)
                 changed = router.onPointerUp(id)
-                if (changed) currentState = router.currentState
+                if (changed) touchState = router.currentState
             }
             MotionEvent.ACTION_CANCEL -> {
-                currentState = router.reset()
+                touchState = router.reset()
                 changed = true
             }
         }
 
         if (changed) {
+            effectiveState = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
             // Transport-before-UI ordering
-            transport?.submitState(currentState, event.eventTime, router.lastChangeWasDigitalEdge)
+            transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
+            if (router.lastTriggeredDigitalHaptic) {
+                haptics?.playDigitalPress()
+            } else if (router.lastTriggeredAnalogHaptic) {
+                haptics?.playAnalogTick()
+            }
             invalidate()
         }
         return true
@@ -191,147 +269,248 @@ private class GamepadView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        val layout = gamepadLayout ?: return
+        val opacity = layout.clampedOpacity()
+        val useLayer = opacity < 0.999f
+        val saveId = if (useLayer) {
+            canvas.saveLayerAlpha(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                (opacity * 255f).toInt().coerceIn(1, 255)
+            )
+        } else {
+            -1
+        }
+
+        // Pass 1: Background dynamic stick zones
+        for (i in resolvedControls.indices) {
+            val rc = resolvedControls[i]
+            val el = rc.element
+            if (el is ControlElement.Stick && el.mode == StickMode.DYNAMIC) {
+                drawDynamicStickZone(canvas, rc, el)
+            }
+        }
+
+        // Pass 2: Regular foreground controls
         for (i in resolvedControls.indices) {
             val rc = resolvedControls[i]
             when (val el = rc.element) {
-                is ControlElement.Stick -> drawStick(canvas, rc, el)
+                is ControlElement.Stick -> if (el.mode == StickMode.FIXED) drawFixedStick(canvas, rc, el)
                 is ControlElement.Dpad -> drawDpad(canvas, rc)
-                is ControlElement.Button -> drawButton(canvas, rc, el)
+                is ControlElement.DpadButton -> drawDpadButton(canvas, rc, el)
+                is ControlElement.Button -> drawButton(canvas, rc, el, layout)
                 is ControlElement.Trigger -> drawTrigger(canvas, rc, el)
-                is ControlElement.Cluster -> drawCluster(canvas, rc, el)
+                is ControlElement.Cluster -> drawCluster(canvas, rc, el, layout)
             }
+        }
+
+        // Pass 3: Active spawned dynamic stick rings/caps and progressive trigger readouts
+        drawActiveDynamicStick(canvas, router.leftDynamicStick)
+        drawActiveDynamicStick(canvas, router.rightDynamicStick)
+        drawProgressiveReadout(canvas, router.leftProgressiveTrigger)
+        drawProgressiveReadout(canvas, router.rightProgressiveTrigger)
+
+        if (useLayer) {
+            canvas.restoreToCount(saveId)
         }
     }
 
-    private fun drawStick(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Stick) {
+    private fun drawDynamicStickZone(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Stick) {
+        scratchRect.set(
+            rc.cx - rc.width * 0.5f,
+            rc.cy - rc.height * 0.5f,
+            rc.cx + rc.width * 0.5f,
+            rc.cy + rc.height * 0.5f
+        )
+        canvas.drawRoundRect(scratchRect, 18f, 18f, dynamicZonePaint)
+        val tag = if (el.side == StickSide.LEFT) "LS" else "RS"
+        glyphDrawer.drawFittedText(
+            canvas, tag, rc.cx, rc.cy,
+            minOf(rc.width, rc.height) * 0.14f,
+            rc.width * 0.6f,
+            dynamicZonePaint.color
+        )
+    }
+
+    private fun drawActiveDynamicStick(canvas: Canvas, state: DynamicStickVisualState) {
+        if (!state.active) return
+        val r = state.throwRadiusPx
+        canvas.drawCircle(state.anchorX, state.anchorY, r, fillRestPaint)
+        canvas.drawCircle(state.anchorX, state.anchorY, r, strokePaint)
+        canvas.drawLine(state.anchorX, state.anchorY, state.capX, state.capY, shaftPaint)
+        canvas.drawCircle(state.capX, state.capY, r * 0.44f, fillPressedPaint)
+        canvas.drawCircle(state.capX, state.capY, r * 0.28f, strokePaint)
+    }
+
+    private fun drawFixedStick(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Stick) {
         val r = minOf(rc.width, rc.height) * 0.5f
         canvas.drawCircle(rc.cx, rc.cy, r, fillRestPaint)
         canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
-        val ax = if (el.side == StickSide.LEFT) currentState.leftStickX else currentState.rightStickX
-        val ay = if (el.side == StickSide.LEFT) currentState.leftStickY else currentState.rightStickY
+        val ax = if (el.side == StickSide.LEFT) effectiveState.leftStickX else effectiveState.rightStickX
+        val ay = if (el.side == StickSide.LEFT) effectiveState.leftStickY else effectiveState.rightStickY
         val capX = rc.cx + ax * r * 0.65f
         val capY = rc.cy + ay * r * 0.65f
-        if (ax != 0f || ay != 0f) {
+        val moved = ax != 0f || ay != 0f
+        if (moved) {
             canvas.drawLine(rc.cx, rc.cy, capX, capY, shaftPaint)
         }
-        val capPaint = if (ax != 0f || ay != 0f) fillPressedPaint else strokePaint
-        canvas.drawCircle(capX, capY, r * 0.42f, capPaint)
+        val capPaint = if (moved) fillPressedPaint else fillRestPaint
+        canvas.drawCircle(capX, capY, r * 0.44f, capPaint)
+        canvas.drawCircle(capX, capY, r * 0.44f, strokePaint)
+        // Concentric inner cap ring for tactile thumbstick depth
+        canvas.drawCircle(capX, capY, r * 0.26f, strokePaint)
     }
 
     private fun drawDpad(canvas: Canvas, rc: ResolvedControl) {
         val r = minOf(rc.width, rc.height) * 0.5f
         val arm = r * 0.36f
-        val hat = currentState.hatDirection
+        val hat = effectiveState.hatDirection
 
-        // Resting cross silhouette
         canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillRestPaint)
         canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy + r, 12f, 12f, fillRestPaint)
 
-        // Highlight exact directional arm(s) matching the HatDirection sent on the wire
         val northActive = hat == HatDirection.NORTH || hat == HatDirection.NORTH_EAST || hat == HatDirection.NORTH_WEST
         val southActive = hat == HatDirection.SOUTH || hat == HatDirection.SOUTH_EAST || hat == HatDirection.SOUTH_WEST
         val eastActive = hat == HatDirection.EAST || hat == HatDirection.NORTH_EAST || hat == HatDirection.SOUTH_EAST
         val westActive = hat == HatDirection.WEST || hat == HatDirection.NORTH_WEST || hat == HatDirection.SOUTH_WEST
 
-        if (northActive) {
-            canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy, 12f, 12f, fillPressedPaint)
-        }
-        if (southActive) {
-            canvas.drawRoundRect(rc.cx - arm, rc.cy, rc.cx + arm, rc.cy + r, 12f, 12f, fillPressedPaint)
-        }
-        if (westActive) {
-            canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx, rc.cy + arm, 12f, 12f, fillPressedPaint)
-        }
-        if (eastActive) {
-            canvas.drawRoundRect(rc.cx, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillPressedPaint)
-        }
+        if (northActive) canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy, 12f, 12f, fillPressedPaint)
+        if (southActive) canvas.drawRoundRect(rc.cx - arm, rc.cy, rc.cx + arm, rc.cy + r, 12f, 12f, fillPressedPaint)
+        if (westActive) canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx, rc.cy + arm, 12f, 12f, fillPressedPaint)
+        if (eastActive) canvas.drawRoundRect(rc.cx, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillPressedPaint)
 
-        // Subtle central deadzone ring (matches 20% deadzone in ClusterResolver)
         canvas.drawCircle(rc.cx, rc.cy, r * 0.20f, strokePaint)
+
+        // Subtle directional arrows on all 4 arms
+        val arrowSize = arm * 0.36f
+        val arrowOffset = r * 0.66f
+        glyphDrawer.drawDpadArrow(canvas, DpadArm.UP, rc.cx, rc.cy - arrowOffset, arrowSize, if (northActive) pressedLabelColor else restLabelColor)
+        glyphDrawer.drawDpadArrow(canvas, DpadArm.DOWN, rc.cx, rc.cy + arrowOffset, arrowSize, if (southActive) pressedLabelColor else restLabelColor)
+        glyphDrawer.drawDpadArrow(canvas, DpadArm.LEFT, rc.cx - arrowOffset, rc.cy, arrowSize, if (westActive) pressedLabelColor else restLabelColor)
+        glyphDrawer.drawDpadArrow(canvas, DpadArm.RIGHT, rc.cx + arrowOffset, rc.cy, arrowSize, if (eastActive) pressedLabelColor else restLabelColor)
     }
 
-    private fun drawButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Button) {
-        val pressed = currentState.isPressed(el.button)
+    private fun drawDpadButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.DpadButton) {
+        val hat = effectiveState.hatDirection
+        val active = when (el.arm) {
+            DpadArm.UP -> hat == HatDirection.NORTH || hat == HatDirection.NORTH_EAST || hat == HatDirection.NORTH_WEST
+            DpadArm.DOWN -> hat == HatDirection.SOUTH || hat == HatDirection.SOUTH_EAST || hat == HatDirection.SOUTH_WEST
+            DpadArm.LEFT -> hat == HatDirection.WEST || hat == HatDirection.NORTH_WEST || hat == HatDirection.SOUTH_WEST
+            DpadArm.RIGHT -> hat == HatDirection.EAST || hat == HatDirection.NORTH_EAST || hat == HatDirection.SOUTH_EAST
+        }
+        val fill = if (active) fillPressedPaint else fillRestPaint
+        val radius = minOf(rc.width, rc.height) * 0.25f
+        scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
+        canvas.drawRoundRect(scratchRect, radius, radius, fill)
+        canvas.drawRoundRect(scratchRect, radius, radius, strokePaint)
+        glyphDrawer.drawDpadArrow(
+            canvas, el.arm, rc.cx, rc.cy,
+            minOf(rc.width, rc.height) * 0.22f,
+            if (active) pressedLabelColor else restLabelColor
+        )
+    }
+
+    private fun drawButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Button, layout: GamepadLayout) {
+        val pressed = effectiveState.isPressed(el.button)
         val fill = if (pressed) fillPressedPaint else fillRestPaint
+        val contentColor = if (pressed) pressedLabelColor else restLabelColor
+        val minDim = minOf(rc.width, rc.height)
         if (rc.width > rc.height * 1.25f) {
-            canvas.drawRoundRect(
-                rc.cx - rc.width * 0.5f,
-                rc.cy - rc.height * 0.5f,
-                rc.cx + rc.width * 0.5f,
-                rc.cy + rc.height * 0.5f,
-                rc.height * 0.35f,
-                rc.height * 0.35f,
-                fill
+            scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
+            canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fill)
+            canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, strokePaint)
+            glyphDrawer.drawButtonGlyph(
+                canvas, el.button, el.label, layout.glyphStyle,
+                rc.cx, rc.cy, minDim * 0.5f, rc.width * 0.80f,
+                contentColor, layout.theme.pressedFillArgb, pressed
             )
-            canvas.drawRoundRect(
-                rc.cx - rc.width * 0.5f,
-                rc.cy - rc.height * 0.5f,
-                rc.cx + rc.width * 0.5f,
-                rc.cy + rc.height * 0.5f,
-                rc.height * 0.35f,
-                rc.height * 0.35f,
-                strokePaint
-            )
-            drawFittedLabel(canvas, el.label, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.38f, rc.width * 0.80f)
         } else {
-            val r = minOf(rc.width, rc.height) * 0.5f
+            val r = minDim * 0.5f
             canvas.drawCircle(rc.cx, rc.cy, r, fill)
             canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
-            drawFittedLabel(canvas, el.label, rc.cx, rc.cy, r * 0.72f, r * 1.65f)
+            glyphDrawer.drawButtonGlyph(
+                canvas, el.button, el.label, layout.glyphStyle,
+                rc.cx, rc.cy, r, r * 1.65f,
+                contentColor, layout.theme.pressedFillArgb, pressed
+            )
         }
     }
 
     private fun drawTrigger(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Trigger) {
-        val valNorm = if (el.side == TriggerSide.LEFT) currentState.leftTrigger else currentState.rightTrigger
-        val fill = if (valNorm > 0f) fillPressedPaint else fillRestPaint
-        canvas.drawRoundRect(
-            rc.cx - rc.width * 0.5f,
-            rc.cy - rc.height * 0.5f,
-            rc.cx + rc.width * 0.5f,
-            rc.cy + rc.height * 0.5f,
-            rc.height * 0.35f,
-            rc.height * 0.35f,
-            fill
+        val valNorm = if (el.side == TriggerSide.LEFT) effectiveState.leftTrigger else effectiveState.rightTrigger
+        val pressed = valNorm > 0f
+        scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
+        canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillRestPaint)
+        if (pressed) {
+            if (valNorm >= 0.99f) {
+                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillPressedPaint)
+            } else {
+                // Visual analog fill bar proportional to pull depth
+                canvas.save()
+                canvas.clipRect(
+                    scratchRect.left,
+                    scratchRect.top,
+                    scratchRect.left + scratchRect.width() * valNorm,
+                    scratchRect.bottom
+                )
+                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillPressedPaint)
+                canvas.restore()
+            }
+        }
+        canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, strokePaint)
+        glyphDrawer.drawFittedText(
+            canvas, el.label, rc.cx, rc.cy,
+            minOf(rc.width, rc.height) * 0.38f,
+            rc.width * 0.80f,
+            if (valNorm > 0.5f) pressedLabelColor else restLabelColor
         )
-        canvas.drawRoundRect(
-            rc.cx - rc.width * 0.5f,
-            rc.cy - rc.height * 0.5f,
-            rc.cx + rc.width * 0.5f,
-            rc.cy + rc.height * 0.5f,
-            rc.height * 0.35f,
-            rc.height * 0.35f,
-            strokePaint
-        )
-        drawFittedLabel(canvas, el.label, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.38f, rc.width * 0.80f)
     }
 
-    private fun drawCluster(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Cluster) {
+    private fun drawProgressiveReadout(canvas: Canvas, prog: ProgressiveTriggerVisualState) {
+        if (!prog.active || prog.controlIndex !in resolvedControls.indices) return
+        val rc = resolvedControls[prog.controlIndex]
+        val density = resources.displayMetrics.density
+        pillTextPaint.textSize = 13f * density
+        // Fixed width for 3 digits ("255") so the pill never twitches horizontally
+        val fixedTextWidth = pillTextPaint.measureText("255")
+        val pillW = fixedTextWidth + 20f * density
+        val pillH = 24f * density
+        val gap = 8f * density
+
+        val belowTop = rc.cy + rc.height * 0.5f + gap
+        val pillTop = if (belowTop + pillH <= height - 4f * density) {
+            belowTop
+        } else {
+            (rc.cy - rc.height * 0.5f - gap - pillH).coerceAtLeast(4f * density)
+        }
+        val pillLeft = (rc.cx - pillW * 0.5f).coerceIn(4f * density, (width - pillW - 4f * density).coerceAtLeast(4f * density))
+        scratchRect.set(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+        canvas.drawRoundRect(scratchRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
+        canvas.drawRoundRect(scratchRect, pillH * 0.5f, pillH * 0.5f, strokePaint)
+        canvas.drawText(
+            prog.rawValue.toString(),
+            scratchRect.centerX(),
+            scratchRect.centerY() + pillTextPaint.textSize * 0.35f,
+            pillTextPaint
+        )
+    }
+
+    private fun drawCluster(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Cluster, layout: GamepadLayout) {
         val minDim = minOf(rc.width, rc.height)
         for (i in el.members.indices) {
             val m = el.members[i]
             val mx = rc.cx + m.relX * rc.width
             val my = rc.cy + m.relY * rc.height
             val mr = m.relRadius * minDim
-            val pressed = currentState.isPressed(m.button)
+            val pressed = effectiveState.isPressed(m.button)
             canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
             canvas.drawCircle(mx, my, mr, strokePaint)
-            drawFittedLabel(canvas, m.label, mx, my, mr * 0.72f, mr * 1.65f)
+            glyphDrawer.drawButtonGlyph(
+                canvas, m.button, m.label, layout.glyphStyle,
+                mx, my, mr, mr * 1.65f,
+                if (pressed) pressedLabelColor else restLabelColor,
+                layout.theme.pressedFillArgb,
+                pressed
+            )
         }
-    }
-
-    private fun drawFittedLabel(
-        canvas: Canvas,
-        label: String,
-        cx: Float,
-        cy: Float,
-        desiredSize: Float,
-        maxWidth: Float
-    ) {
-        textPaint.textSize = desiredSize
-        val measured = textPaint.measureText(label)
-        if (measured > maxWidth && measured > 0f) {
-            textPaint.textSize = desiredSize * (maxWidth / measured)
-        }
-        canvas.drawText(label, cx, cy + textPaint.textSize * 0.35f, textPaint)
     }
 }
