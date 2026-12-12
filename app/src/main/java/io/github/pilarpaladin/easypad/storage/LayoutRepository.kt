@@ -1,0 +1,214 @@
+package io.github.pilarpaladin.easypad.storage
+
+import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.GamepadLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+
+@Serializable
+data class LayoutStoreFile(
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val layouts: List<GamepadLayout> = emptyList()
+) {
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 1
+    }
+}
+
+@Serializable
+data class LayoutExportPayload(
+    val schemaVersion: Int = LayoutStoreFile.CURRENT_SCHEMA_VERSION,
+    val layout: GamepadLayout
+)
+
+object LayoutJsonCodec {
+    val json = Json {
+        prettyPrint = true
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+        classDiscriminator = "type"
+    }
+
+    fun encodeStore(layouts: List<GamepadLayout>): String =
+        json.encodeToString(LayoutStoreFile(layouts = layouts))
+
+    fun decodeStore(raw: String): Result<List<GamepadLayout>> = runCatching {
+        val parsed = json.decodeFromString<LayoutStoreFile>(raw)
+        parsed.layouts.map { sanitizeUserLayout(it) }
+    }
+
+    fun encodeExport(layout: GamepadLayout): String =
+        json.encodeToString(LayoutExportPayload(layout = sanitizeUserLayout(layout)))
+
+    fun decodeExport(raw: String): Result<GamepadLayout> = runCatching {
+        val trimmed = raw.trim()
+        // Support importing either a wrapped LayoutExportPayload or a direct GamepadLayout JSON
+        val parsed = runCatching {
+            json.decodeFromString<LayoutExportPayload>(trimmed).layout
+        }.getOrElse {
+            json.decodeFromString<GamepadLayout>(trimmed)
+        }
+        sanitizeUserLayout(parsed)
+    }
+
+    fun sanitizeUserLayout(layout: GamepadLayout): GamepadLayout = layout.copy(
+        isBuiltIn = false,
+        name = layout.name.trim().ifEmpty { "Custom Layout" },
+        opacity = GamepadLayout.clampOpacity(layout.opacity)
+    )
+}
+
+/**
+ * Optimistic draft + single-threaded sequential disk writer for user layouts.
+ * - Never overwrites a corrupt layouts.json file on load (non-destructive fallback to empty list).
+ * - Built-in presets are strictly read-only.
+ */
+class LayoutRepository(
+    private val storageFile: File,
+    private val ioScope: CoroutineScope? = null
+) {
+    private val writerExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "EasyPad-LayoutWriter").apply { isDaemon = true }
+    }
+    private val writerDispatcher = writerExecutor.asCoroutineDispatcher()
+
+    private val _userLayouts = MutableStateFlow<List<GamepadLayout>>(emptyList())
+    val userLayouts: StateFlow<List<GamepadLayout>> = _userLayouts.asStateFlow()
+
+    var corruptFileDetected: Boolean = false
+        private set
+
+    init {
+        loadFromDisk()
+    }
+
+    fun loadFromDisk() {
+        if (!storageFile.exists()) {
+            _userLayouts.value = emptyList()
+            corruptFileDetected = false
+            return
+        }
+        val raw = runCatching { storageFile.readText() }.getOrNull()
+        if (raw == null) {
+            corruptFileDetected = true
+            _userLayouts.value = emptyList()
+            return
+        }
+        val decoded = LayoutJsonCodec.decodeStore(raw)
+        if (decoded.isSuccess) {
+            corruptFileDetected = false
+            _userLayouts.value = decoded.getOrThrow()
+        } else {
+            // Non-destructive: report empty library without overwriting corrupt file
+            corruptFileDetected = true
+            _userLayouts.value = emptyList()
+        }
+    }
+
+    fun findById(id: String): GamepadLayout? {
+        BuiltInPresets.ALL.firstOrNull { it.id == id }?.let { return it }
+        return _userLayouts.value.firstOrNull { it.id == id }
+    }
+
+    fun createBlankLayout(name: String = "Blank Layout"): GamepadLayout {
+        val created = GamepadLayout(
+            id = "user_${UUID.randomUUID()}",
+            name = name,
+            isBuiltIn = false,
+            controls = emptyList()
+        )
+        upsertUserLayout(created)
+        return created
+    }
+
+    fun duplicateLayout(source: GamepadLayout): GamepadLayout {
+        val copy = source.copy(
+            id = "user_${UUID.randomUUID()}",
+            name = "${source.name} Copy",
+            isBuiltIn = false,
+            opacity = source.clampedOpacity()
+        )
+        upsertUserLayout(copy)
+        return copy
+    }
+
+    fun upsertUserLayout(layout: GamepadLayout): Boolean {
+        if (layout.isBuiltIn || BuiltInPresets.ALL.any { it.id == layout.id }) {
+            return false // Built-in presets are strictly read-only
+        }
+        val sanitized = LayoutJsonCodec.sanitizeUserLayout(layout)
+        val current = _userLayouts.value
+        val existingIdx = current.indexOfFirst { it.id == sanitized.id }
+        val updated = if (existingIdx >= 0) {
+            current.toMutableList().also { it[existingIdx] = sanitized }
+        } else {
+            current + sanitized
+        }
+        _userLayouts.value = updated
+        persistSequentially(updated)
+        return true
+    }
+
+    fun deleteUserLayout(layoutId: String): Boolean {
+        if (BuiltInPresets.ALL.any { it.id == layoutId }) return false
+        val current = _userLayouts.value
+        val updated = current.filterNot { it.id == layoutId }
+        if (updated.size == current.size) return false
+        _userLayouts.value = updated
+        persistSequentially(updated)
+        return true
+    }
+
+    fun importLayoutJson(rawJson: String): Result<GamepadLayout> {
+        return LayoutJsonCodec.decodeExport(rawJson).map { imported ->
+            val unique = imported.copy(
+                id = "user_${UUID.randomUUID()}",
+                isBuiltIn = false
+            )
+            upsertUserLayout(unique)
+            unique
+        }
+    }
+
+    fun exportLayoutJson(layout: GamepadLayout): String =
+        LayoutJsonCodec.encodeExport(layout)
+
+    private fun persistSequentially(snapshot: List<GamepadLayout>) {
+        val writeAction = {
+            try {
+                storageFile.parentFile?.mkdirs()
+                val tmp = File(storageFile.parentFile, "${storageFile.name}.tmp")
+                tmp.writeText(LayoutJsonCodec.encodeStore(snapshot))
+                if (!tmp.renameTo(storageFile)) {
+                    storageFile.writeText(tmp.readText())
+                    tmp.delete()
+                }
+                corruptFileDetected = false
+            } catch (_: Throwable) {
+            }
+        }
+        if (ioScope != null) {
+            ioScope.launch(writerDispatcher) { writeAction() }
+        } else {
+            writerExecutor.execute(writeAction)
+        }
+    }
+
+    fun flushForTests() {
+        writerExecutor.submit {}.get()
+    }
+
+    fun close() {
+        writerExecutor.shutdown()
+    }
+}

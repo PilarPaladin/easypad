@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
@@ -33,19 +35,28 @@ import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
+import io.github.pilarpaladin.easypad.storage.AppPreferences
+import io.github.pilarpaladin.easypad.storage.LayoutRepository
 import io.github.pilarpaladin.easypad.transport.BluetoothHidService
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
+import io.github.pilarpaladin.easypad.ui.editor.LayoutEditorOverlay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private var hidService by mutableStateOf<BluetoothHidService?>(null)
     private var activeLayout by mutableStateOf(BuiltInPresets.XBOX)
+    private var editingLayout by mutableStateOf<GamepadLayout?>(null)
     private var gyroConfig by mutableStateOf(GyroConfig())
     private var hapticsConfig by mutableStateOf(HapticsConfig())
+    private var editorGridSnap by mutableStateOf(true)
     private var gyroDelta by mutableStateOf(GyroAimMapper.GyroDelta(0f, 0f))
     private var surfaceResetNonce by mutableIntStateOf(0)
     private var bondedDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
@@ -56,6 +67,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var hapticsEngine: LocalHapticsEngine
     private lateinit var gyroController: GyroSensorController
+    private lateinit var layoutRepository: LayoutRepository
+    private lateinit var appPreferences: AppPreferences
 
     private val fallbackConnectionFlow =
         MutableStateFlow<TransportConnectionState>(TransportConnectionState.Initializing)
@@ -93,6 +106,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val exportLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val layoutToExport = editingLayout ?: activeLayout
+        if (uri != null) {
+            runCatching {
+                val json = layoutRepository.exportLayoutJson(layoutToExport)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(this, "Exported ${layoutToExport.name}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val importLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Empty file")
+                val imported = layoutRepository.importLayoutJson(raw).getOrThrow()
+                activeLayout = imported
+                editingLayout = imported
+                surfaceResetNonce++
+                hidService?.flushNeutral()
+                Toast.makeText(this, "Imported ${imported.name}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Invalid EasyPad layout JSON", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
@@ -102,6 +151,8 @@ class MainActivity : ComponentActivity() {
         gyroController = GyroSensorController(this) { delta ->
             gyroDelta = delta
         }
+        layoutRepository = LayoutRepository(File(filesDir, "layouts_v1.json"))
+        appPreferences = AppPreferences(this)
 
         val serviceIntent = Intent(this, BluetoothHidService::class.java)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
@@ -116,18 +167,33 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
+                val scope = rememberCoroutineScope()
                 val service = hidService
+                val userLayouts by layoutRepository.userLayouts.collectAsState()
                 val stateFlow = remember(service) {
                     service?.connectionState ?: fallbackConnectionFlow
                 }
                 val connState by stateFlow.collectAsState()
 
+                // Hydrate persisted preferences once on launch
+                LaunchedEffect(Unit) {
+                    val saved = appPreferences.settingsFlow.first()
+                    gyroConfig = saved.gyroConfig
+                    hapticsConfig = saved.hapticsConfig
+                    editorGridSnap = saved.editorGridSnap
+                    layoutRepository.findById(saved.activeLayoutId)?.let {
+                        activeLayout = it
+                    }
+                }
+
                 LaunchedEffect(service, connState) {
                     bondedDevices = service?.getBondedDevices().orEmpty()
                 }
 
-                LaunchedEffect(gyroConfig, isWindowFocused, isPanelOpen) {
-                    val active = isWindowFocused && !isPanelOpen
+                val isEditing = editingLayout != null
+
+                LaunchedEffect(gyroConfig, isWindowFocused, isPanelOpen, isEditing) {
+                    val active = isWindowFocused && !isPanelOpen && !isEditing
                     gyroController.update(gyroConfig, active)
                     if (!active || !gyroConfig.enabled) {
                         gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
@@ -138,85 +204,153 @@ class MainActivity : ComponentActivity() {
                     hapticsEngine.config = hapticsConfig
                 }
 
+                val displayedLayout = editingLayout ?: activeLayout
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     GamepadSurface(
-                        layout = activeLayout,
+                        layout = displayedLayout,
                         transport = service,
                         haptics = hapticsEngine,
                         gyroConfig = gyroConfig,
                         gyroDelta = gyroDelta,
                         resetNonce = surfaceResetNonce,
-                        interactive = !isPanelOpen,
+                        interactive = !isPanelOpen && !isEditing,
                         modifier = Modifier.fillMaxSize()
                     )
-                    ChromeOverlay(
-                        connectionState = connState,
-                        activeLayout = activeLayout,
-                        gyroConfig = gyroConfig,
-                        isGyroAvailable = gyroController.isHardwareAvailable,
-                        hapticsConfig = hapticsConfig,
-                        isVibratorAvailable = hapticsEngine.isHardwareAvailable,
-                        telemetrySummary = telemetrySnapshot,
-                        appVersionName = versionName,
-                        onSelectLayout = { selected ->
-                            activeLayout = selected
-                            surfaceResetNonce++
-                            service?.flushNeutral()
-                        },
-                        onGyroConfigChanged = { updated ->
-                            gyroConfig = updated
-                            if (!updated.enabled) {
-                                gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
-                                service?.flushNeutral()
-                            }
-                        },
-                        onHapticsConfigChanged = { hapticsConfig = it },
-                        onTestHapticPulse = { hapticsEngine.playTestPulse(it) },
-                        onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
-                        onOpenGitHub = {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
-                        },
-                        onQuitApp = {
-                            gyroController.release()
-                            service?.quitAndTeardown()
-                            if (isBound) {
-                                unbindService(serviceConnection)
-                                isBound = false
-                            }
-                            finishAndRemoveTask()
-                        },
-                        onActivePanelChanged = { panel ->
-                            isPanelOpen = panel != ActivePanel.NONE
-                            if (panel != ActivePanel.NONE) {
+
+                    if (isEditing) {
+                        val draft = editingLayout!!
+                        LayoutEditorOverlay(
+                            layout = draft,
+                            gridSnap = editorGridSnap,
+                            onLayoutChanged = { updated ->
+                                // Optimistic draft update + sequential background persistence
+                                editingLayout = updated
+                                activeLayout = updated
+                                layoutRepository.upsertUserLayout(updated)
+                            },
+                            onGridSnapChanged = { snap ->
+                                editorGridSnap = snap
+                                scope.launch { appPreferences.setEditorGridSnap(snap) }
+                            },
+                            onExportLayout = {
+                                val safeName = draft.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "easypad_layout" }
+                                exportLayoutLauncher.launch("$safeName.json")
+                            },
+                            onDeleteLayout = {
+                                layoutRepository.deleteUserLayout(draft.id)
+                                editingLayout = null
+                                activeLayout = BuiltInPresets.XBOX
+                                scope.launch { appPreferences.setActiveLayoutId(BuiltInPresets.XBOX.id) }
+                            },
+                            onDone = {
+                                editingLayout = null
                                 surfaceResetNonce++
-                                gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                                scope.launch { appPreferences.setActiveLayoutId(activeLayout.id) }
+                            }
+                        )
+                    } else {
+                        ChromeOverlay(
+                            connectionState = connState,
+                            activeLayout = activeLayout,
+                            userLayouts = userLayouts,
+                            gyroConfig = gyroConfig,
+                            isGyroAvailable = gyroController.isHardwareAvailable,
+                            hapticsConfig = hapticsConfig,
+                            isVibratorAvailable = hapticsEngine.isHardwareAvailable,
+                            telemetrySummary = telemetrySnapshot,
+                            appVersionName = versionName,
+                            onSelectLayout = { selected ->
+                                activeLayout = selected
+                                surfaceResetNonce++
                                 service?.flushNeutral()
-                            }
-                            if (panel == ActivePanel.CONNECTION) {
-                                bondedDevices = service?.getBondedDevices().orEmpty()
-                            }
-                            if (panel == ActivePanel.MENU) {
-                                telemetrySnapshot = service?.telemetry?.snapshotSummary()
-                            }
-                        },
-                        connectionPanelContent = {
-                            ConnectionPanel(
-                                state = connState,
-                                bondedDevices = bondedDevices,
-                                onRequestPermissions = { requestBtPermissions() },
-                                onEnableBluetooth = {
-                                    enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                                },
-                                onMakeDiscoverable = { launchDiscoverable() },
-                                onConnectHost = { dev -> service?.connectHost(dev) },
-                                onDisconnect = { service?.disconnectHost() },
-                                onRetry = {
-                                    service?.initializeHid()
+                                scope.launch { appPreferences.setActiveLayoutId(selected.id) }
+                            },
+                            onCreateBlankLayout = {
+                                val blank = layoutRepository.createBlankLayout()
+                                activeLayout = blank
+                                editingLayout = blank
+                                surfaceResetNonce++
+                                service?.flushNeutral()
+                                scope.launch { appPreferences.setActiveLayoutId(blank.id) }
+                            },
+                            onDuplicateLayout = { source ->
+                                val copy = layoutRepository.duplicateLayout(source)
+                                activeLayout = copy
+                                editingLayout = copy
+                                surfaceResetNonce++
+                                service?.flushNeutral()
+                                scope.launch { appPreferences.setActiveLayoutId(copy.id) }
+                            },
+                            onEditLayout = { target ->
+                                if (!target.isBuiltIn) {
+                                    editingLayout = target
+                                    surfaceResetNonce++
+                                    service?.flushNeutral()
+                                }
+                            },
+                            onImportLayout = {
+                                importLayoutLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onGyroConfigChanged = { updated ->
+                                gyroConfig = updated
+                                if (!updated.enabled) {
+                                    gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                                    service?.flushNeutral()
+                                }
+                                scope.launch { appPreferences.setGyroConfig(updated) }
+                            },
+                            onHapticsConfigChanged = { updated ->
+                                hapticsConfig = updated
+                                scope.launch { appPreferences.setHapticsConfig(updated) }
+                            },
+                            onTestHapticPulse = { hapticsEngine.playTestPulse(it) },
+                            onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
+                            onOpenGitHub = {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                            },
+                            onQuitApp = {
+                                gyroController.release()
+                                service?.quitAndTeardown()
+                                if (isBound) {
+                                    unbindService(serviceConnection)
+                                    isBound = false
+                                }
+                                finishAndRemoveTask()
+                            },
+                            onActivePanelChanged = { panel ->
+                                isPanelOpen = panel != ActivePanel.NONE
+                                if (panel != ActivePanel.NONE) {
+                                    surfaceResetNonce++
+                                    gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                                    service?.flushNeutral()
+                                }
+                                if (panel == ActivePanel.CONNECTION) {
                                     bondedDevices = service?.getBondedDevices().orEmpty()
                                 }
-                            )
-                        }
-                    )
+                                if (panel == ActivePanel.MENU) {
+                                    telemetrySnapshot = service?.telemetry?.snapshotSummary()
+                                }
+                            },
+                            connectionPanelContent = {
+                                ConnectionPanel(
+                                    state = connState,
+                                    bondedDevices = bondedDevices,
+                                    onRequestPermissions = { requestBtPermissions() },
+                                    onEnableBluetooth = {
+                                        enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                    },
+                                    onMakeDiscoverable = { launchDiscoverable() },
+                                    onConnectHost = { dev -> service?.connectHost(dev) },
+                                    onDisconnect = { service?.disconnectHost() },
+                                    onRetry = {
+                                        service?.initializeHid()
+                                        bondedDevices = service?.getBondedDevices().orEmpty()
+                                    }
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -282,6 +416,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         gyroController.release()
+        layoutRepository.close()
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false

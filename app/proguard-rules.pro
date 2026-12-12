@@ -1,4 +1,4 @@
-# Keep kotlinx.serialization models, polymorphic discriminators, and enums
+# Keep kotlinx.serialization models, storage payloads, polymorphic discriminators, and enums
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.SerializationKt
 
@@ -17,3 +17,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep enum io.github.pilarpaladin.easypad.model.** { *; }
+
+-keep,includedescriptorclasses class io.github.pilarpaladin.easypad.storage.**$$serializer { *; }
+-keepclassmembers class io.github.pilarpaladin.easypad.storage.** {
+    *** Companion;
+}
+-keepclasseswithmembers class io.github.pilarpaladin.easypad.storage.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
