@@ -41,5 +41,10 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".transport.BluetoothHidService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
     </application>
 </manifest>
