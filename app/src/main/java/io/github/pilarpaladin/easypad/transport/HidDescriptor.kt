@@ -21,7 +21,7 @@ object HidDescriptor {
      * - Byte 4..5: Simulation Controls Brake (0xC5), Accelerator (0xC4), 0..255
      * - Byte 6 (low 4 bits): Hat Switch (0x39), 0..7, Null State (0x42)
      * - Byte 6 (high 4 bits): 4-bit Constant padding
-     * - Byte 7..8: Button Page (0x09) Button 1..16, 0..1
+     * - Byte 7..8: Button Page (0x09) Button 1..16, 0..1 (Bit 15 = SHARE)
      */
     val DESCRIPTOR: ByteArray = byteArrayOf(
         0x05, 0x01,       // Usage Page (Generic Desktop)
@@ -66,6 +66,11 @@ object HidDescriptor {
         0x95.toByte(), 0x01, //     Report Count (1)
         0x81.toByte(), 0x03, //     Input (Constant, Variable, Absolute)
 
+        // Reset Global Physical & Unit items before Digital Buttons
+        0x35, 0x00,       //     Physical Minimum (0)
+        0x45, 0x00,       //     Physical Maximum (0)
+        0x65, 0x00,       //     Unit (None)
+
         // 16 Digital Buttons
         0x05, 0x09,       //     Usage Page (Button)
         0x19, 0x01,       //     Usage Minimum (Button 1)
@@ -105,6 +110,12 @@ object HidDescriptor {
         out[8] = ((buttons ushr 8) and 0xFF).toByte()
     }
 
+    fun isTriggerDigitallyPressed(normalizedValue: Float): Boolean =
+        encodeTrigger(normalizedValue) >= TRIGGER_DIGITAL_THRESHOLD
+
+    fun encodeTrigger(value: Float): Int =
+        (value.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+
     private fun encodeAxis(value: Float): Byte {
         val clamped = value.coerceIn(-1f, 1f)
         val scaled = if (clamped >= 0f) {
@@ -113,9 +124,5 @@ object HidDescriptor {
             128f + clamped * 128f
         }
         return scaled.roundToInt().coerceIn(0, 255).toByte()
-    }
-
-    private fun encodeTrigger(value: Float): Int {
-        return (value.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
     }
 }

@@ -2,6 +2,7 @@ package io.github.pilarpaladin.easypad.ui
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,9 +17,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
@@ -27,35 +31,50 @@ import androidx.core.view.WindowInsetsControllerCompat
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.transport.BluetoothHidService
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
     private var hidService by mutableStateOf<BluetoothHidService?>(null)
     private var activeLayout by mutableStateOf(BuiltInPresets.XBOX)
+    private var surfaceResetNonce by mutableIntStateOf(0)
+    private var bondedDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var isBound = false
+
+    private val fallbackConnectionFlow =
+        MutableStateFlow<TransportConnectionState>(TransportConnectionState.Initializing)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? BluetoothHidService.LocalBinder ?: return
-            hidService = binder.getService()
-            hidService?.initializeHid()
+            val boundService = binder.getService()
+            hidService = boundService
+            boundService.initializeHid()
+            bondedDevices = boundService.getBondedDevices()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             hidService = null
+            bondedDevices = emptyList()
         }
     }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        hidService?.initializeHid()
+        hidService?.let { svc ->
+            svc.initializeHid()
+            bondedDevices = svc.getBondedDevices()
+        }
     }
 
     private val enableBtLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        hidService?.initializeHid()
+        hidService?.let { svc ->
+            svc.initializeHid()
+            bondedDevices = svc.getBondedDevices()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,44 +90,75 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val service = hidService
-                val connState by (service?.connectionState?.collectAsState()
-                    ?: mutableStateOf<TransportConnectionState>(TransportConnectionState.Initializing))
+                val stateFlow = remember(service) {
+                    service?.connectionState ?: fallbackConnectionFlow
+                }
+                val connState by stateFlow.collectAsState()
+
+                LaunchedEffect(service, connState) {
+                    bondedDevices = service?.getBondedDevices().orEmpty()
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     GamepadSurface(
                         layout = activeLayout,
                         transport = service,
+                        resetNonce = surfaceResetNonce,
                         modifier = Modifier.fillMaxSize()
                     )
                     ChromeOverlay(
                         connectionState = connState,
                         activeLayout = activeLayout,
-                        onSelectLayout = { activeLayout = it },
-                        onPanelOpenChanged = { open ->
-                            if (open) service?.flushNeutral()
+                        onSelectLayout = { selected ->
+                            activeLayout = selected
+                            surfaceResetNonce++
+                            service?.flushNeutral()
+                        },
+                        onActivePanelChanged = { panel ->
+                            if (panel != ActivePanel.NONE) {
+                                surfaceResetNonce++
+                                service?.flushNeutral()
+                            }
+                            if (panel == ActivePanel.CONNECTION) {
+                                bondedDevices = service?.getBondedDevices().orEmpty()
+                            }
                         },
                         connectionPanelContent = {
                             ConnectionPanel(
                                 state = connState,
-                                bondedDevices = service?.getBondedDevices().orEmpty(),
+                                bondedDevices = bondedDevices,
                                 onRequestPermissions = { requestBtPermissions() },
                                 onEnableBluetooth = {
                                     enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                                 },
-                                onMakeDiscoverable = {
-                                    val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                                        putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-                                    }
-                                    startActivity(intent)
-                                },
+                                onMakeDiscoverable = { launchDiscoverable() },
                                 onConnectHost = { dev -> service?.connectHost(dev) },
                                 onDisconnect = { service?.disconnectHost() },
-                                onRetry = { service?.initializeHid() }
+                                onRetry = {
+                                    service?.initializeHid()
+                                    bondedDevices = service?.getBondedDevices().orEmpty()
+                                }
                             )
                         }
                     )
                 }
             }
+        }
+    }
+
+    private fun launchDiscoverable() {
+        val svc = hidService
+        if (svc != null && !svc.hasAdvertisePermission()) {
+            requestBtPermissions()
+            return
+        }
+        try {
+            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+            }
+            startActivity(intent)
+        } catch (_: SecurityException) {
+            requestBtPermissions()
         }
     }
 
@@ -133,12 +183,14 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             enableImmersiveFullscreen()
         } else {
+            surfaceResetNonce++
             hidService?.flushNeutral()
         }
     }
 
     override fun onPause() {
         super.onPause()
+        surfaceResetNonce++
         hidService?.flushNeutral()
     }
 

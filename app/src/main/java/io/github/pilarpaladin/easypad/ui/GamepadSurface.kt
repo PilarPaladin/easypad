@@ -26,20 +26,20 @@ import io.github.pilarpaladin.easypad.transport.GamepadTransport
 fun GamepadSurface(
     layout: GamepadLayout,
     transport: GamepadTransport?,
+    resetNonce: Int = 0,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
         modifier = modifier,
-        factory = { context ->
-            GamepadView(context).apply {
-                this.transport = transport
-                this.layout = layout
-            }
-        },
+        factory = { context -> GamepadView(context) },
         update = { view ->
             view.transport = transport
-            if (view.layout != layout) {
-                view.layout = layout
+            if (view.gamepadLayout != layout) {
+                view.setGamepadLayout(layout)
+            }
+            if (view.lastResetNonce != resetNonce) {
+                view.lastResetNonce = resetNonce
+                view.resetInputState()
             }
         }
     )
@@ -47,12 +47,9 @@ fun GamepadSurface(
 
 private class GamepadView(context: Context) : View(context) {
     var transport: GamepadTransport? = null
-    var layout: GamepadLayout? = null
-        set(value) {
-            field = value
-            resolveControls()
-            invalidate()
-        }
+    var gamepadLayout: GamepadLayout? = null
+        private set
+    var lastResetNonce: Int = 0
 
     private val router = TouchRouter()
     private var resolvedControls: List<ResolvedControl> = emptyList()
@@ -91,6 +88,22 @@ private class GamepadView(context: Context) : View(context) {
         isFocusableInTouchMode = true
     }
 
+    fun setGamepadLayout(newLayout: GamepadLayout) {
+        val hadPrevious = gamepadLayout != null
+        gamepadLayout = newLayout
+        currentState = router.reset()
+        if (hadPrevious) {
+            transport?.flushNeutral()
+        }
+        resolveControls()
+        invalidate()
+    }
+
+    fun resetInputState() {
+        currentState = router.reset()
+        invalidate()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -102,15 +115,20 @@ private class GamepadView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         resolveControls()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val stripW = (w * 0.04f).toInt().coerceAtLeast(24)
-            exclusionRects[0].set(0, 0, stripW, h)
-            exclusionRects[1].set(w - stripW, 0, w, h)
+            val density = resources.displayMetrics.density
+            // Respect Android's 200dp per-edge cap, centered vertically over the primary bezel controls
+            val maxStripHeight = (200f * density).toInt().coerceAtMost(h)
+            val top = ((h - maxStripHeight) / 2).coerceAtLeast(0)
+            val bottom = (top + maxStripHeight).coerceAtMost(h)
+            val stripW = (w * 0.04f).toInt().coerceAtLeast((24f * density).toInt())
+            exclusionRects[0].set(0, top, stripW, bottom)
+            exclusionRects[1].set(w - stripW, top, w, bottom)
             systemGestureExclusionRects = exclusionRects
         }
     }
 
     private fun resolveControls() {
-        val l = layout ?: return
+        val l = gamepadLayout ?: return
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
@@ -125,48 +143,47 @@ private class GamepadView(context: Context) : View(context) {
                 height = el.height * unit
             )
         }
+        router.setControls(resolvedControls)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         val idx = event.actionIndex
         var changed = false
-        var urgent = false
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val id = event.getPointerId(idx)
-                val (next, edge) = router.onPointerDown(id, event.getX(idx), event.getY(idx), resolvedControls)
-                currentState = next
-                urgent = edge
-                changed = true
+                changed = router.onPointerDown(id, event.getX(idx), event.getY(idx), resolvedControls)
+                if (changed) currentState = router.currentState
             }
             MotionEvent.ACTION_MOVE -> {
+                var anyBoundMoved = false
                 for (i in 0 until event.pointerCount) {
                     val id = event.getPointerId(i)
-                    val (next, edge) = router.onPointerMove(id, event.getX(i), event.getY(i))
-                    currentState = next
-                    if (edge) urgent = true
-                    changed = true
+                    if (router.updatePointerPosition(id, event.getX(i), event.getY(i))) {
+                        anyBoundMoved = true
+                    }
+                }
+                if (anyBoundMoved) {
+                    changed = router.commitPointerMoves()
+                    if (changed) currentState = router.currentState
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = event.getPointerId(idx)
-                val (next, edge) = router.onPointerUp(id)
-                currentState = next
-                urgent = edge
-                changed = true
+                changed = router.onPointerUp(id)
+                if (changed) currentState = router.currentState
             }
             MotionEvent.ACTION_CANCEL -> {
                 currentState = router.reset()
-                urgent = true
                 changed = true
             }
         }
 
         if (changed) {
             // Transport-before-UI ordering
-            transport?.submitState(currentState, event.eventTime, urgent)
+            transport?.submitState(currentState, event.eventTime, router.lastChangeWasDigitalEdge)
             invalidate()
         }
         return true
@@ -174,7 +191,8 @@ private class GamepadView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        for (rc in resolvedControls) {
+        for (i in resolvedControls.indices) {
+            val rc = resolvedControls[i]
             when (val el = rc.element) {
                 is ControlElement.Stick -> drawStick(canvas, rc, el)
                 is ControlElement.Dpad -> drawDpad(canvas, rc)
@@ -204,22 +222,32 @@ private class GamepadView(context: Context) : View(context) {
         val r = minOf(rc.width, rc.height) * 0.5f
         val arm = r * 0.36f
         val hat = currentState.hatDirection
+
+        // Resting cross silhouette
         canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillRestPaint)
         canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy + r, 12f, 12f, fillRestPaint)
-        canvas.drawCircle(rc.cx, rc.cy, r * 0.20f, strokePaint)
-        if (hat != HatDirection.CENTER) {
-            val hx = when (hat) {
-                HatDirection.NORTH_EAST, HatDirection.EAST, HatDirection.SOUTH_EAST -> rc.cx + r * 0.62f
-                HatDirection.NORTH_WEST, HatDirection.WEST, HatDirection.SOUTH_WEST -> rc.cx - r * 0.62f
-                else -> rc.cx
-            }
-            val hy = when (hat) {
-                HatDirection.NORTH_WEST, HatDirection.NORTH, HatDirection.NORTH_EAST -> rc.cy - r * 0.62f
-                HatDirection.SOUTH_WEST, HatDirection.SOUTH, HatDirection.SOUTH_EAST -> rc.cy + r * 0.62f
-                else -> rc.cy
-            }
-            canvas.drawCircle(hx, hy, arm * 0.65f, fillPressedPaint)
+
+        // Highlight exact directional arm(s) matching the HatDirection sent on the wire
+        val northActive = hat == HatDirection.NORTH || hat == HatDirection.NORTH_EAST || hat == HatDirection.NORTH_WEST
+        val southActive = hat == HatDirection.SOUTH || hat == HatDirection.SOUTH_EAST || hat == HatDirection.SOUTH_WEST
+        val eastActive = hat == HatDirection.EAST || hat == HatDirection.NORTH_EAST || hat == HatDirection.SOUTH_EAST
+        val westActive = hat == HatDirection.WEST || hat == HatDirection.NORTH_WEST || hat == HatDirection.SOUTH_WEST
+
+        if (northActive) {
+            canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy, 12f, 12f, fillPressedPaint)
         }
+        if (southActive) {
+            canvas.drawRoundRect(rc.cx - arm, rc.cy, rc.cx + arm, rc.cy + r, 12f, 12f, fillPressedPaint)
+        }
+        if (westActive) {
+            canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx, rc.cy + arm, 12f, 12f, fillPressedPaint)
+        }
+        if (eastActive) {
+            canvas.drawRoundRect(rc.cx, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillPressedPaint)
+        }
+
+        // Subtle central deadzone ring (matches 20% deadzone in ClusterResolver)
+        canvas.drawCircle(rc.cx, rc.cy, r * 0.20f, strokePaint)
     }
 
     private fun drawButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Button) {
@@ -244,13 +272,13 @@ private class GamepadView(context: Context) : View(context) {
                 rc.height * 0.35f,
                 strokePaint
             )
+            drawFittedLabel(canvas, el.label, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.38f, rc.width * 0.80f)
         } else {
             val r = minOf(rc.width, rc.height) * 0.5f
             canvas.drawCircle(rc.cx, rc.cy, r, fill)
             canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
+            drawFittedLabel(canvas, el.label, rc.cx, rc.cy, r * 0.72f, r * 1.65f)
         }
-        textPaint.textSize = minOf(rc.width, rc.height) * 0.38f
-        canvas.drawText(el.label, rc.cx, rc.cy + textPaint.textSize * 0.35f, textPaint)
     }
 
     private fun drawTrigger(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Trigger) {
@@ -274,21 +302,36 @@ private class GamepadView(context: Context) : View(context) {
             rc.height * 0.35f,
             strokePaint
         )
-        textPaint.textSize = minOf(rc.width, rc.height) * 0.38f
-        canvas.drawText(el.label, rc.cx, rc.cy + textPaint.textSize * 0.35f, textPaint)
+        drawFittedLabel(canvas, el.label, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.38f, rc.width * 0.80f)
     }
 
     private fun drawCluster(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Cluster) {
         val minDim = minOf(rc.width, rc.height)
-        for (m in el.members) {
+        for (i in el.members.indices) {
+            val m = el.members[i]
             val mx = rc.cx + m.relX * rc.width
             val my = rc.cy + m.relY * rc.height
             val mr = m.relRadius * minDim
             val pressed = currentState.isPressed(m.button)
             canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
             canvas.drawCircle(mx, my, mr, strokePaint)
-            textPaint.textSize = mr * 0.72f
-            canvas.drawText(m.label, mx, my + textPaint.textSize * 0.35f, textPaint)
+            drawFittedLabel(canvas, m.label, mx, my, mr * 0.72f, mr * 1.65f)
         }
+    }
+
+    private fun drawFittedLabel(
+        canvas: Canvas,
+        label: String,
+        cx: Float,
+        cy: Float,
+        desiredSize: Float,
+        maxWidth: Float
+    ) {
+        textPaint.textSize = desiredSize
+        val measured = textPaint.measureText(label)
+        if (measured > maxWidth && measured > 0f) {
+            textPaint.textSize = desiredSize * (maxWidth / measured)
+        }
+        canvas.drawText(label, cx, cy + textPaint.textSize * 0.35f, textPaint)
     }
 }

@@ -1,41 +1,80 @@
 package io.github.pilarpaladin.easypad.input
 
-import io.github.pilarpaladin.easypad.model.ClusterMember
+import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.HatDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class ClusterResolverTest {
     @Test
-    fun containmentBeatsMidpointForDifferentlySizedMembers() {
-        val members = listOf(
-            ClusterMember(GamepadButton.BACK, "Back", -0.34f, 0f, 0.10f),
-            ClusterMember(GamepadButton.GUIDE, "Home", 0f, 0f, 0.25f)
+    fun containmentBeatsMidpointForLargerHomeButtonInPresetCenterCluster() {
+        val center = BuiltInPresets.XBOX.controls
+            .filterIsInstance<ControlElement.Cluster>()
+            .first { it.id == "center_cluster" }
+
+        val w = 300f
+        val h = 220f
+        val cx = 500f
+        val cy = 300f
+        val minDim = minOf(w, h)
+        val guide = center.members.first { it.button == GamepadButton.GUIDE }
+        val guideX = cx + guide.relX * w
+        val guideY = cy + guide.relY * h
+        val guideR = guide.relRadius * minDim
+
+        // Touch inside Home's outer left rim (near Back) -> containment must keep GUIDE
+        assertEquals(
+            GamepadButton.GUIDE,
+            ClusterResolver.resolveMember(guideX - guideR * 0.90f, guideY, cx, cy, w, h, center.members)
         )
-        // Point is inside Home's larger radius, even if closer to Back's edge
-        val hit = ClusterResolver.resolveMember(
-            px = 90f, py = 50f,
-            centerX = 100f, centerY = 50f,
-            widthPx = 100f, heightPx = 100f,
-            members = members
+        // Touch inside Home's outer right rim (near Start) -> containment must keep GUIDE
+        assertEquals(
+            GamepadButton.GUIDE,
+            ClusterResolver.resolveMember(guideX + guideR * 0.90f, guideY, cx, cy, w, h, center.members)
         )
-        assertEquals(GamepadButton.GUIDE, hit)
+        // Touch inside Home's outer bottom rim (near Share) -> containment must keep GUIDE
+        assertEquals(
+            GamepadButton.GUIDE,
+            ClusterResolver.resolveMember(guideX, guideY + guideR * 0.90f, cx, cy, w, h, center.members)
+        )
     }
 
     @Test
-    fun dpadCrossHasCenterDeadzoneAnd8Sectors() {
-        assertEquals(
-            HatDirection.CENTER,
-            ClusterResolver.resolveDpadCross(105f, 100f, 100f, 100f, 100f)
-        )
-        assertEquals(
-            HatDirection.NORTH,
-            ClusterResolver.resolveDpadCross(100f, 40f, 100f, 100f, 100f)
-        )
-        assertEquals(
-            HatDirection.SOUTH_EAST,
-            ClusterResolver.resolveDpadCross(150f, 150f, 100f, 100f, 100f)
-        )
+    fun zeroDeadSpotsAnywhereInsideClusterBoundingBox() {
+        val face = BuiltInPresets.XBOX.controls
+            .filterIsInstance<ControlElement.Cluster>()
+            .first { it.id == "face_cluster" }
+
+        val cx = 500f
+        val cy = 500f
+        val w = 320f
+        val h = 320f
+        for (ix in 0..20) {
+            for (iy in 0..20) {
+                val px = (cx - w * 0.5f) + w * (ix / 20f)
+                val py = (cy - h * 0.5f) + h * (iy / 20f)
+                val hit = ClusterResolver.resolveMember(px, py, cx, cy, w, h, face.members)
+                assertNotNull("Dead spot found at ($px, $py)", hit)
+            }
+        }
+    }
+
+    @Test
+    fun dpadCrossCoversCenterDeadzoneAndAll8CompassSectors() {
+        val cx = 100f
+        val cy = 100f
+        val r = 100f
+        assertEquals(HatDirection.CENTER, ClusterResolver.resolveDpadCross(105f, 100f, cx, cy, r))
+        assertEquals(HatDirection.NORTH, ClusterResolver.resolveDpadCross(100f, 30f, cx, cy, r))
+        assertEquals(HatDirection.NORTH_EAST, ClusterResolver.resolveDpadCross(150f, 50f, cx, cy, r))
+        assertEquals(HatDirection.EAST, ClusterResolver.resolveDpadCross(170f, 100f, cx, cy, r))
+        assertEquals(HatDirection.SOUTH_EAST, ClusterResolver.resolveDpadCross(150f, 150f, cx, cy, r))
+        assertEquals(HatDirection.SOUTH, ClusterResolver.resolveDpadCross(100f, 170f, cx, cy, r))
+        assertEquals(HatDirection.SOUTH_WEST, ClusterResolver.resolveDpadCross(50f, 150f, cx, cy, r))
+        assertEquals(HatDirection.WEST, ClusterResolver.resolveDpadCross(30f, 100f, cx, cy, r))
+        assertEquals(HatDirection.NORTH_WEST, ClusterResolver.resolveDpadCross(50f, 50f, cx, cy, r))
     }
 }

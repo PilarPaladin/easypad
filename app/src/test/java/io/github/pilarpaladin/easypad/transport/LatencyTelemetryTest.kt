@@ -5,16 +5,29 @@ import org.junit.Test
 
 class LatencyTelemetryTest {
     @Test
-    fun partialBufferDoesNotZeroPadPercentiles() {
+    fun partialBufferDoesNotZeroPadPercentilesAndSplitsDigitalVsAnalog() {
         val telemetry = LatencyTelemetry(capacity = 16)
+        telemetry.recordTouchAgeMs(3L)
+        telemetry.recordQueueWaitNs(1_000_000L, isDigital = true)
         telemetry.recordQueueWaitNs(2_000_000L, isDigital = true)
-        telemetry.recordQueueWaitNs(4_000_000L, isDigital = true)
-        telemetry.recordQueueWaitNs(10_000_000L, isDigital = true)
+        telemetry.recordQueueWaitNs(8_000_000L, isDigital = false)
+        telemetry.recordDrop()
 
         val summary = telemetry.snapshotSummary()
-        assertEquals(3, summary.digitalQueueWait.count)
-        assertEquals(4.0, summary.digitalQueueWait.median, 0.01)
-        assertEquals(10.0, summary.digitalQueueWait.worst, 0.01)
+        assertEquals(1, summary.touchAge.count)
+        assertEquals(3.0, summary.touchAge.median, 0.01)
+        assertEquals(3, summary.queueWait.count)
+        assertEquals(2, summary.digitalQueueWait.count)
+        assertEquals(1.0, summary.digitalQueueWait.median, 0.01)
+        assertEquals(2.0, summary.digitalQueueWait.worst, 0.01)
+        assertEquals(1, summary.analogQueueWait.count)
+        assertEquals(8.0, summary.analogQueueWait.median, 0.01)
+        assertEquals(1L, summary.droppedCount)
+
+        telemetry.reset()
+        val cleared = telemetry.snapshotSummary()
+        assertEquals(0, cleared.queueWait.count)
+        assertEquals(0L, cleared.droppedCount)
     }
 
     @Test

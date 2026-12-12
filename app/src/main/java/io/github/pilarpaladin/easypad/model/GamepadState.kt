@@ -62,5 +62,5 @@ enum class GamepadButton(val bitIndex: Int) {
     GUIDE(12),
     L3(13),
     R3(14),
-    EXTRA(15)
+    SHARE(15)
 }

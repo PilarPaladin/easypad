@@ -1,10 +1,13 @@
 package io.github.pilarpaladin.easypad.input
 
+import io.github.pilarpaladin.easypad.model.ClusterMember
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GamepadState
 import io.github.pilarpaladin.easypad.model.StickSide
+import io.github.pilarpaladin.easypad.model.TriggerSide
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,18 +30,85 @@ class TouchRouterTest {
         val controls = listOf(btnA, btnB, stick)
 
         // Finger 0 hits overlapping A + B
-        val (s1, edge1) = router.onPointerDown(0, 100f, 100f, controls)
-        assertTrue(edge1)
-        assertTrue(s1.isPressed(GamepadButton.SOUTH))
-        assertTrue(s1.isPressed(GamepadButton.EAST))
+        assertTrue(router.onPointerDown(0, 100f, 100f, controls))
+        assertTrue(router.lastChangeWasDigitalEdge)
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.EAST))
+
+        // Sliding finger 0 outside visual button retains sticky press
+        router.onPointerMove(0, 500f, 500f)
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.EAST))
 
         // Finger 1 hits stick and slides outside radius -> clamped to 1.0
         router.onPointerDown(1, 300f, 100f, controls)
-        val (s2, _) = router.onPointerMove(1, 500f, 100f)
-        assertEquals(1f, s2.leftStickX, 0.01f)
-        assertTrue(s2.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.onPointerMove(1, 500f, 100f))
+        assertEquals(1f, router.currentState.leftStickX, 0.01f)
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+
+        // Releasing finger 0 clears A+B while finger 1 stick remains active
+        assertTrue(router.onPointerUp(0))
+        assertFalse(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertEquals(1f, router.currentState.leftStickX, 0.01f)
 
         // Reset clears all
         assertEquals(GamepadState.NEUTRAL, router.reset())
+    }
+
+    @Test
+    fun fourSimultaneousFingersAndClusterThumbRollAndChordingWork() {
+        val router = TouchRouter()
+        val stick = ResolvedControl(
+            ControlElement.Stick("ls", 0.2f, 0.5f, 0.2f, 0.2f, StickSide.LEFT),
+            cx = 100f, cy = 200f, width = 100f, height = 100f
+        )
+        val lt = ResolvedControl(
+            ControlElement.Trigger("lt", 0.1f, 0.1f, 0.2f, 0.1f, TriggerSide.LEFT, "LT"),
+            cx = 100f, cy = 50f, width = 100f, height = 40f
+        )
+        val r1 = ResolvedControl(
+            ControlElement.Button("r1", 0.9f, 0.2f, 0.2f, 0.1f, GamepadButton.R1, "R1"),
+            cx = 900f, cy = 100f, width = 100f, height = 40f
+        )
+        val cluster = ResolvedControl(
+            ControlElement.Cluster(
+                id = "face",
+                cx = 0.8f, cy = 0.5f, width = 0.3f, height = 0.3f,
+                members = listOf(
+                    ClusterMember(GamepadButton.SOUTH, "A", 0f, 0.32f, 0.17f),
+                    ClusterMember(GamepadButton.EAST, "B", 0.32f, 0f, 0.17f),
+                    ClusterMember(GamepadButton.NORTH, "Y", 0f, -0.32f, 0.17f),
+                    ClusterMember(GamepadButton.WEST, "X", -0.32f, 0f, 0.17f)
+                )
+            ),
+            cx = 800f, cy = 300f, width = 200f, height = 200f
+        )
+        val controls = listOf(stick, lt, r1, cluster)
+        router.setControls(controls)
+
+        // 4 simultaneous fingers: LS + LT + R1 + Face South
+        router.onPointerDown(0, 100f, 160f) // LS up
+        router.onPointerDown(1, 100f, 50f)  // LT
+        router.onPointerDown(2, 900f, 100f) // R1
+        router.onPointerDown(3, 800f, 364f) // Face South
+
+        assertTrue(router.currentState.leftStickY < -0.5f)
+        assertEquals(1f, router.currentState.leftTrigger, 0.01f)
+        assertTrue(router.currentState.isPressed(GamepadButton.R1))
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+
+        // Batched move: roll finger 3 from South -> East on face cluster + deflect stick further
+        assertTrue(router.updatePointerPosition(0, 100f, 100f))
+        assertTrue(router.updatePointerPosition(3, 864f, 300f))
+        assertTrue(router.commitPointerMoves())
+        assertTrue(router.lastChangeWasDigitalEdge)
+        assertEquals(-1f, router.currentState.leftStickY, 0.01f)
+        assertFalse(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.EAST))
+
+        // 5th finger chords Face North simultaneously on the same cluster
+        router.onPointerDown(4, 800f, 236f)
+        assertTrue(router.currentState.isPressed(GamepadButton.EAST))
+        assertTrue(router.currentState.isPressed(GamepadButton.NORTH))
     }
 }

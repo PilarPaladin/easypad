@@ -21,20 +21,31 @@ class GamepadStateTest {
     }
 
     @Test
-    fun buttonBitMaskSetsAndClearsPositionalSlots() {
+    fun buttonBitMaskSetsAndClearsPositionalSlotsIncludingL3R3Share() {
+        assertEquals(13, GamepadButton.L3.bitIndex)
+        assertEquals(14, GamepadButton.R3.bitIndex)
+        assertEquals(15, GamepadButton.SHARE.bitIndex)
+
         var state = GamepadState.NEUTRAL
             .withButton(GamepadButton.SOUTH, true)
             .withButton(GamepadButton.NORTH, true)
+            .withButton(GamepadButton.L3, true)
             .withButton(GamepadButton.R3, true)
+            .withButton(GamepadButton.SHARE, true)
 
         assertTrue(state.isPressed(GamepadButton.SOUTH))
         assertTrue(state.isPressed(GamepadButton.NORTH))
+        assertTrue(state.isPressed(GamepadButton.L3))
         assertTrue(state.isPressed(GamepadButton.R3))
+        assertTrue(state.isPressed(GamepadButton.SHARE))
         assertFalse(state.isPressed(GamepadButton.EAST))
 
         state = state.withButton(GamepadButton.NORTH, false)
+            .withButton(GamepadButton.SHARE, false)
         assertFalse(state.isPressed(GamepadButton.NORTH))
+        assertFalse(state.isPressed(GamepadButton.SHARE))
         assertTrue(state.isPressed(GamepadButton.SOUTH))
+        assertTrue(state.isPressed(GamepadButton.L3))
         assertTrue(state.isPressed(GamepadButton.R3))
     }
 }

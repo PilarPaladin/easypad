@@ -3,7 +3,7 @@ package io.github.pilarpaladin.easypad.transport
 import kotlin.math.ceil
 
 /**
- * Fixed-size, allocation-free ring buffer for latency telemetry.
+ * Thread-safe, fixed-size, allocation-free ring buffer for latency telemetry.
  * Computes nearest-rank percentiles (median / p95 / worst) over populated samples only.
  */
 class LatencyTelemetry(val capacity: Int = 1024) {
@@ -12,13 +12,17 @@ class LatencyTelemetry(val capacity: Int = 1024) {
     private val digitalQueueWaitNs = RingBuffer(capacity)
     private val analogQueueWaitNs = RingBuffer(capacity)
     private val sendDurationNs = RingBuffer(capacity)
-    var droppedCount: Long = 0L
-        private set
+    private var _droppedCount: Long = 0L
 
+    val droppedCount: Long
+        @Synchronized get() = _droppedCount
+
+    @Synchronized
     fun recordTouchAgeMs(ms: Long) {
         if (ms >= 0) touchAgeNs.add(ms * 1_000_000L)
     }
 
+    @Synchronized
     fun recordQueueWaitNs(ns: Long, isDigital: Boolean) {
         if (ns < 0) return
         queueWaitNs.add(ns)
@@ -29,14 +33,17 @@ class LatencyTelemetry(val capacity: Int = 1024) {
         }
     }
 
+    @Synchronized
     fun recordSendDurationNs(ns: Long) {
         if (ns >= 0) sendDurationNs.add(ns)
     }
 
+    @Synchronized
     fun recordDrop() {
-        droppedCount++
+        _droppedCount++
     }
 
+    @Synchronized
     fun snapshotSummary(): TelemetrySummary {
         return TelemetrySummary(
             touchAge = touchAgeNs.percentilesMs(),
@@ -44,17 +51,18 @@ class LatencyTelemetry(val capacity: Int = 1024) {
             digitalQueueWait = digitalQueueWaitNs.percentilesMs(),
             analogQueueWait = analogQueueWaitNs.percentilesMs(),
             sendDuration = sendDurationNs.percentilesMs(),
-            droppedCount = droppedCount
+            droppedCount = _droppedCount
         )
     }
 
+    @Synchronized
     fun reset() {
         touchAgeNs.clear()
         queueWaitNs.clear()
         digitalQueueWaitNs.clear()
         analogQueueWaitNs.clear()
         sendDurationNs.clear()
-        droppedCount = 0L
+        _droppedCount = 0L
     }
 
     data class PercentilesMs(val count: Int, val median: Double, val p95: Double, val worst: Double)

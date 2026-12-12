@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,7 +59,7 @@ fun ChromeOverlay(
     connectionState: TransportConnectionState,
     activeLayout: GamepadLayout,
     onSelectLayout: (GamepadLayout) -> Unit,
-    onPanelOpenChanged: (Boolean) -> Unit,
+    onActivePanelChanged: (ActivePanel) -> Unit,
     connectionPanelContent: @Composable () -> Unit
 ) {
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
@@ -69,15 +72,18 @@ fun ChromeOverlay(
     }
 
     LaunchedEffect(activePanel) {
-        onPanelOpenChanged(activePanel != ActivePanel.NONE)
+        onActivePanelChanged(activePanel)
     }
 
     BackHandler(enabled = activePanel != ActivePanel.NONE) {
         activePanel = ActivePanel.NONE
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (activePanel != ActivePanel.NONE) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val panelMaxHeight = (maxHeight - 64.dp).coerceAtLeast(120.dp)
+        val anyPanelOpen = activePanel != ActivePanel.NONE
+
+        if (anyPanelOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -103,7 +109,7 @@ fun ChromeOverlay(
                 HoldToOpenPill(
                     label = statusText,
                     dotColor = dotColor,
-                    isOpen = activePanel == ActivePanel.CONNECTION,
+                    singleTapAllowed = anyPanelOpen,
                     onToggle = {
                         activePanel = if (activePanel == ActivePanel.CONNECTION) {
                             ActivePanel.NONE
@@ -115,7 +121,7 @@ fun ChromeOverlay(
                 HoldToOpenPill(
                     label = "Menu",
                     dotColor = null,
-                    isOpen = activePanel == ActivePanel.MENU,
+                    singleTapAllowed = anyPanelOpen,
                     onToggle = {
                         activePanel = if (activePanel == ActivePanel.MENU) {
                             ActivePanel.NONE
@@ -126,12 +132,12 @@ fun ChromeOverlay(
                 )
             }
 
-            if (activePanel != ActivePanel.NONE) {
+            if (anyPanelOpen) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .width(340.dp)
-                        .heightIn(max = 260.dp)
+                        .heightIn(max = panelMaxHeight)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF1A1C22))
                         .border(1.dp, Color(0xFF343844), RoundedCornerShape(14.dp))
@@ -163,23 +169,33 @@ fun ChromeOverlay(
 private fun HoldToOpenPill(
     label: String,
     dotColor: Color?,
-    isOpen: Boolean,
+    singleTapAllowed: Boolean,
     onToggle: () -> Unit
 ) {
     val fillProgress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val fillAccent = Color(0xFF4285F4).copy(alpha = 0.45f)
 
     Box(
         modifier = Modifier
             .height(32.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xCC1E2028))
+            .drawBehind {
+                val progress = fillProgress.value
+                if (progress > 0f) {
+                    drawRect(
+                        color = fillAccent,
+                        size = Size(size.width * progress, size.height)
+                    )
+                }
+            }
             .border(1.dp, Color(0xFF3A3E4A), RoundedCornerShape(16.dp))
-            .pointerInput(isOpen) {
+            .pointerInput(singleTapAllowed) {
                 detectTapGestures(
                     onPress = {
-                        if (isOpen) {
+                        if (singleTapAllowed) {
                             onToggle()
                             return@detectTapGestures
                         }
@@ -203,14 +219,6 @@ private fun HoldToOpenPill(
                 )
             }
     ) {
-        if (fillProgress.value > 0f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .fillMaxWidth(fillProgress.value)
-                    .background(Color(0xFF4285F4).copy(alpha = 0.45f))
-            )
-        }
         Row(
             modifier = Modifier
                 .fillMaxHeight()

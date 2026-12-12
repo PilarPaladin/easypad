@@ -55,12 +55,20 @@ fun ConnectionPanel(
                 val statusLabel = when (state) {
                     is TransportConnectionState.Connected -> "Connected to ${state.hostName}"
                     is TransportConnectionState.Connecting -> "Connecting to ${state.hostName}…"
-                    is TransportConnectionState.ReadyToPair -> "HID Advertising active. Pair from host now."
+                    is TransportConnectionState.ReadyToPair -> "HID Advertising active. Pair from your host now."
                     is TransportConnectionState.NotAdvertising -> "HID not advertising."
                     is TransportConnectionState.Error -> state.message
                     else -> "Initializing…"
                 }
                 Text(statusLabel, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+
+                if (state is TransportConnectionState.ReadyToPair) {
+                    Text(
+                        text = "Tip: If this phone was previously paired without EasyPad open, remove the old pairing on the host first so it refreshes the HID profile.",
+                        color = Color(0xFF9AA0B0),
+                        fontSize = 11.sp
+                    )
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (state is TransportConnectionState.Connected) {
