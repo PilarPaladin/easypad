@@ -1,0 +1,83 @@
+package io.github.pilarpaladin.easypad.input
+
+import io.github.pilarpaladin.easypad.model.ClusterMember
+import io.github.pilarpaladin.easypad.model.GamepadButton
+import io.github.pilarpaladin.easypad.model.HatDirection
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+object ClusterResolver {
+    /**
+     * Two-step cluster resolution:
+     * 1. If pointer lies inside one or more members' hit circles, closest matching member wins.
+     * 2. Otherwise (in the gap), member with nearest center wins.
+     */
+    fun resolveMember(
+        px: Float,
+        py: Float,
+        centerX: Float,
+        centerY: Float,
+        widthPx: Float,
+        heightPx: Float,
+        members: List<ClusterMember>
+    ): GamepadButton? {
+        if (members.isEmpty()) return null
+        val minDim = minOf(widthPx, heightPx)
+
+        var bestContained: GamepadButton? = null
+        var bestContainedDist = Float.MAX_VALUE
+
+        var bestNearest: GamepadButton? = null
+        var bestNearestDist = Float.MAX_VALUE
+
+        for (m in members) {
+            val mx = centerX + m.relX * widthPx
+            val my = centerY + m.relY * heightPx
+            val r = m.relRadius * minDim
+            val dist = hypot(px - mx, py - my)
+
+            if (dist <= r && dist < bestContainedDist) {
+                bestContainedDist = dist
+                bestContained = m.button
+            }
+            if (dist < bestNearestDist) {
+                bestNearestDist = dist
+                bestNearest = m.button
+            }
+        }
+        return bestContained ?: bestNearest
+    }
+
+    /**
+     * 8-way cross D-pad with central circular deadzone (20% of radius) and 45-degree compass sectors.
+     */
+    fun resolveDpadCross(
+        px: Float,
+        py: Float,
+        centerX: Float,
+        centerY: Float,
+        radiusPx: Float,
+        deadzoneFraction: Float = 0.20f
+    ): HatDirection {
+        val dx = px - centerX
+        val dy = py - centerY
+        val dist = hypot(dx, dy)
+        if (dist < radiusPx * deadzoneFraction) {
+            return HatDirection.CENTER
+        }
+        // Angle in degrees where 0 = North (up = -Y), clockwise
+        val deg = ((atan2(dx.toDouble(), -dy.toDouble()) * 180.0 / PI) + 360.0) % 360.0
+        val sector = (((deg + 22.5) % 360.0) / 45.0).toInt()
+        return when (sector) {
+            0 -> HatDirection.NORTH
+            1 -> HatDirection.NORTH_EAST
+            2 -> HatDirection.EAST
+            3 -> HatDirection.SOUTH_EAST
+            4 -> HatDirection.SOUTH
+            5 -> HatDirection.SOUTH_WEST
+            6 -> HatDirection.WEST
+            else -> HatDirection.NORTH_WEST
+        }
+    }
+}
