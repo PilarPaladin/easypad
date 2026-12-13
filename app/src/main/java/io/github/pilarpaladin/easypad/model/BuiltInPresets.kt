@@ -109,6 +109,8 @@ object BuiltInPresets {
         rtLabel: String,
         l1Label: String,
         r1Label: String,
+        l3Label: String = "L3",
+        r3Label: String = "R3",
         symmetricalSticks: Boolean,
         centerControls: List<ControlElement>,
         faceCluster: ControlElement.Cluster
@@ -141,8 +143,8 @@ object BuiltInPresets {
             leftStick,
             dpad,
             rightStick,
-            ControlElement.Button("l3", 0.135f, 0.860f, 0.125f, 0.125f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.865f, 0.860f, 0.125f, 0.125f, GamepadButton.R3, "R3")
+            ControlElement.Button("l3", 0.135f, 0.860f, 0.125f, 0.125f, GamepadButton.L3, l3Label),
+            ControlElement.Button("r3", 0.865f, 0.860f, 0.125f, 0.125f, GamepadButton.R3, r3Label)
         ) + centerControls + listOf(faceCluster)
     }
 
@@ -181,6 +183,8 @@ object BuiltInPresets {
             rtLabel = "RT",
             l1Label = "LB",
             r1Label = "RB",
+            l3Label = "LSB",
+            r3Label = "RSB",
             symmetricalSticks = false,
             centerControls = xboxCenterButtons(backLabel = "View", guideLabel = "Home", startLabel = "Menu"),
             faceCluster = faceCluster(south = "A", east = "B", north = "Y", west = "X")
@@ -226,6 +230,8 @@ object BuiltInPresets {
             rtLabel = "ZR",
             l1Label = "L",
             r1Label = "R",
+            l3Label = "LSP",
+            r3Label = "RSP",
             symmetricalSticks = false,
             centerControls = switchProCenterButtons(),
             faceCluster = faceCluster(south = "B", east = "A", north = "X", west = "Y")
@@ -249,6 +255,8 @@ object BuiltInPresets {
             rtLabel = "ZR",
             l1Label = "L",
             r1Label = "R",
+            l3Label = "LSP",
+            r3Label = "RSP",
             symmetricalSticks = false,
             centerControls = switch2CenterButtons(),
             faceCluster = faceCluster(south = "B", east = "A", north = "X", west = "Y")
@@ -298,8 +306,8 @@ object BuiltInPresets {
             ControlElement.Stick("ls", 0.145f, 0.470f, 0.315f, 0.315f, StickSide.LEFT, throwRadius = 0.155f),
             ControlElement.Stick("rs", 0.855f, 0.470f, 0.315f, 0.315f, StickSide.RIGHT, throwRadius = 0.155f),
             ControlElement.Dpad("dpad", 0.355f, 0.790f, 0.305f, 0.305f),
-            ControlElement.Button("l3", 0.135f, 0.860f, 0.125f, 0.125f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.865f, 0.860f, 0.125f, 0.125f, GamepadButton.R3, "R3")
+            ControlElement.Button("l3", 0.135f, 0.860f, 0.125f, 0.125f, GamepadButton.L3, "LSP"),
+            ControlElement.Button("r3", 0.865f, 0.860f, 0.125f, 0.125f, GamepadButton.R3, "RSP")
         ) + wiiUCenterButtons() + listOf(
             faceCluster(south = "B", east = "A", north = "X", west = "Y", cx = 0.645f, cy = 0.775f, size = 0.390f)
         )
@@ -322,9 +330,7 @@ object BuiltInPresets {
             ControlElement.Button("r1", 0.895f, 0.225f, 0.255f, 0.110f, GamepadButton.R1, "Z", isRectangular = true),
             ControlElement.Stick("ls", 0.145f, 0.485f, 0.315f, 0.315f, StickSide.LEFT, throwRadius = 0.155f),
             ControlElement.Dpad("dpad", 0.355f, 0.815f, 0.275f, 0.275f),
-            ControlElement.Stick("rs", 0.645f, 0.815f, 0.270f, 0.270f, StickSide.RIGHT, throwRadius = 0.135f),
-            ControlElement.Button("l3", 0.135f, 0.860f, 0.125f, 0.125f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.865f, 0.860f, 0.125f, 0.125f, GamepadButton.R3, "R3")
+            ControlElement.Stick("rs", 0.645f, 0.815f, 0.270f, 0.270f, StickSide.RIGHT, throwRadius = 0.135f)
         ) + gameCubeCenterButtons() + listOf(
             ControlElement.Cluster(
                 id = "face_cluster",

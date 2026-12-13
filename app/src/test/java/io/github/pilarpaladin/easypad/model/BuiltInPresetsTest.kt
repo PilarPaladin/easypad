@@ -68,7 +68,12 @@ class BuiltInPresetsTest {
                 }
             }
 
-            assertEquals("Missing buttons in ${preset.name}", expectedButtons, reachableButtons)
+            val presetExpectedButtons = if (preset.id == BuiltInPresets.GAMECUBE.id) {
+                expectedButtons - setOf(GamepadButton.L3, GamepadButton.R3)
+            } else {
+                expectedButtons
+            }
+            assertEquals("Missing buttons in ${preset.name}", presetExpectedButtons, reachableButtons)
             assertEquals("Missing sticks in ${preset.name}", setOf(StickSide.LEFT, StickSide.RIGHT), sticks)
             assertEquals("Missing triggers in ${preset.name}", setOf(TriggerSide.LEFT, TriggerSide.RIGHT), triggers)
             assertTrue("Missing D-pad in ${preset.name}", hasDpad)
@@ -231,6 +236,23 @@ class BuiltInPresetsTest {
         assertEquals(1, gcFace.members.first { it.label == "B" }.button.bitIndex)
         assertEquals(3, gcFace.members.first { it.label == "X" }.button.bitIndex)
         assertEquals(4, gcFace.members.first { it.label == "Y" }.button.bitIndex)
+    }
+
+    @Test
+    fun stickClickButtonLabelsMatchEachConsoleHardware() {
+        fun stickClickLabels(layout: GamepadLayout): Pair<String?, String?> {
+            val buttons = layout.controls.filterIsInstance<ControlElement.Button>()
+            return buttons.firstOrNull { it.button == GamepadButton.L3 }?.label to
+                buttons.firstOrNull { it.button == GamepadButton.R3 }?.label
+        }
+
+        assertEquals("L3" to "R3", stickClickLabels(BuiltInPresets.PLAYSTATION))
+        assertEquals("L3" to "R3", stickClickLabels(BuiltInPresets.STEAM_DECK))
+        assertEquals("LSB" to "RSB", stickClickLabels(BuiltInPresets.XBOX))
+        assertEquals("LSP" to "RSP", stickClickLabels(BuiltInPresets.SWITCH_PRO))
+        assertEquals("LSP" to "RSP", stickClickLabels(BuiltInPresets.SWITCH_2))
+        assertEquals("LSP" to "RSP", stickClickLabels(BuiltInPresets.WII_U))
+        assertEquals(null to null, stickClickLabels(BuiltInPresets.GAMECUBE))
     }
 }
 
