@@ -144,8 +144,17 @@ sealed interface ControlElement {
         override val width: Float,
         override val height: Float,
         val button: GamepadButton,
-        val label: String
-    ) : ControlElement
+        val label: String,
+        val isRectangular: Boolean? = null
+    ) : ControlElement {
+        fun resolvesAsRectangular(): Boolean = isRectangular ?: (
+            button == GamepadButton.L1 ||
+                button == GamepadButton.R1 ||
+                button == GamepadButton.L2 ||
+                button == GamepadButton.R2 ||
+                width > height * 1.25f
+            )
+    }
 
     @Serializable
     data class Trigger(

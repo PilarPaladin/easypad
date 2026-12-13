@@ -414,10 +414,11 @@ private class GamepadView(context: Context) : View(context) {
         val fill = if (pressed) fillPressedPaint else fillRestPaint
         val contentColor = if (pressed) pressedLabelColor else restLabelColor
         val minDim = minOf(rc.width, rc.height)
-        if (rc.width > rc.height * 1.25f) {
+        if (el.resolvesAsRectangular()) {
             scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
-            canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fill)
-            canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, strokePaint)
+            val corner = minOf(rc.width, rc.height) * 0.35f
+            canvas.drawRoundRect(scratchRect, corner, corner, fill)
+            canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
             glyphDrawer.drawButtonGlyph(
                 canvas, el.button, el.label, layout.glyphStyle,
                 rc.cx, rc.cy, minDim * 0.5f, rc.width * 0.80f,

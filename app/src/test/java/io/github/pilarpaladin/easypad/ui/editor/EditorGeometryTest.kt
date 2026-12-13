@@ -104,4 +104,70 @@ class EditorGeometryTest {
         val nudgedSnap = EditorGeometry.applyNudge(b1, 1, 0, w, h, snapToGrid = true)
         assertTrue(nudgedSnap.cx > nudgedFree.cx)
     }
+
+    @Test
+    fun shrinkingRectangularButtonNeverLocksIntoCircle() {
+        val w = 1920f
+        val h = 1080f
+
+        // Shoulder bumper L1 starts 0.19 x 0.10; shrink width past 1.25x ratio down to 0.09 x 0.10
+        val l1 = ControlElement.Button("l1", 0.5f, 0.5f, 0.19f, 0.10f, GamepadButton.L1, "LB")
+        val initB = EditorGeometry.toPixelBounds(l1, w, h)
+        val shrunk = EditorGeometry.applyHandleResize(l1, ResizeHandle.E, -110f, 0f, w, h, snapToGrid = false) as ControlElement.Button
+        val shrunkB = EditorGeometry.toPixelBounds(shrunk, w, h)
+        assertTrue("Expected narrowed width <= 1.25 * height", shrunk.width <= shrunk.height * 1.25f)
+        assertTrue("Shrunk shoulder button must remain non-aspect-locked", !EditorGeometry.isAspectLockedControl(shrunk))
+        assertTrue("Shrunk shoulder button must still resolve as rectangular", shrunk.resolvesAsRectangular())
+
+        // Re-expanding East edge must stretch width only while preserving height
+        val widened = EditorGeometry.applyHandleResize(shrunk, ResizeHandle.E, 140f, 0f, w, h, snapToGrid = false) as ControlElement.Button
+        val widenedB = EditorGeometry.toPixelBounds(widened, w, h)
+        assertEquals(shrunkB.height, widenedB.height, 0.5f)
+        assertTrue(widenedB.width > initB.width)
+
+        // Arbitrary rectangular button (e.g., START at 0.20 x 0.10) also avoids the aspect-lock trap
+        val rectStart = ControlElement.Button("st", 0.5f, 0.5f, 0.20f, 0.10f, GamepadButton.START, "Start")
+        val shrunkStart = EditorGeometry.applyHandleResize(rectStart, ResizeHandle.E, -120f, 0f, w, h, snapToGrid = false) as ControlElement.Button
+        assertTrue("Shrunk rectangular Start must remain non-aspect-locked", !EditorGeometry.isAspectLockedControl(shrunkStart))
+        assertTrue("Shrunk rectangular Start must retain rectangular shape", shrunkStart.resolvesAsRectangular())
+    }
+
+    @Test
+    fun shiftPreviewGroupCentersOnBoundingBoxAndPreservesRelativeSpacingUnderSnap() {
+        val w = 1920f
+        val h = 1080f
+        // Asymmetric 3-button loose group where center-average != bounding-box center
+        val g = listOf(
+            ControlElement.Button("b1", 0.40f, 0.40f, 0.10f, 0.10f, GamepadButton.BACK, "View"),
+            ControlElement.Button("b2", 0.42f, 0.40f, 0.10f, 0.10f, GamepadButton.GUIDE, "Home"),
+            ControlElement.Button("b3", 0.60f, 0.52f, 0.10f, 0.10f, GamepadButton.START, "Menu")
+        )
+        val initBounds = g.map { EditorGeometry.toPixelBounds(it, w, h) }
+        val initDx02 = initBounds[2].cx - initBounds[0].cx
+        val initDy02 = initBounds[2].cy - initBounds[0].cy
+        val initDx01 = initBounds[1].cx - initBounds[0].cx
+
+        // Shift under grid snap to an unaligned point
+        val shifted = EditorGeometry.shiftPreviewGroupTo(g, 973f, 517f, w, h, snapToGrid = true)
+        val newBounds = shifted.map { EditorGeometry.toPixelBounds(it, w, h) }
+
+        // Relative spacing between members must be preserved exactly (not distorted by per-member snapping)
+        assertEquals(initDx02, newBounds[2].cx - newBounds[0].cx, 0.5f)
+        assertEquals(initDy02, newBounds[2].cy - newBounds[0].cy, 0.5f)
+        assertEquals(initDx01, newBounds[1].cx - newBounds[0].cx, 0.5f)
+
+        // Union bounding box center must lie on a snapped grid intersection
+        val cell = EditorGeometry.gridCellPx(w, h)
+        val boxCx = (newBounds.minOf { it.left } + newBounds.maxOf { it.right }) * 0.5f
+        val boxCy = (newBounds.minOf { it.top } + newBounds.maxOf { it.bottom }) * 0.5f
+        assertEquals(kotlin.math.round(973f / cell) * cell, boxCx, 1.0f)
+        assertEquals(kotlin.math.round(517f / cell) * cell, boxCy, 1.0f)
+
+        // Near viewport edge, group clamps as a unit without crushing members together
+        val edgeShifted = EditorGeometry.shiftPreviewGroupTo(g, 10f, 10f, w, h, snapToGrid = false)
+        val edgeBounds = edgeShifted.map { EditorGeometry.toPixelBounds(it, w, h) }
+        assertEquals(initDx02, edgeBounds[2].cx - edgeBounds[0].cx, 1.0f)
+        assertTrue(edgeBounds.minOf { it.left } >= -0.5f)
+        assertTrue(edgeBounds.minOf { it.top } >= -0.5f)
+    }
 }

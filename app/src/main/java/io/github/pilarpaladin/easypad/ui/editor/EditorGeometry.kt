@@ -60,7 +60,7 @@ object EditorGeometry {
         is ControlElement.Stick -> el.mode == StickMode.FIXED
         is ControlElement.Dpad -> true
         is ControlElement.Cluster -> true
-        is ControlElement.Button -> el.width <= el.height * 1.25f
+        is ControlElement.Button -> !el.resolvesAsRectangular()
         is ControlElement.DpadButton -> false
         is ControlElement.Trigger -> false
     }
@@ -339,13 +339,76 @@ object EditorGeometry {
         val finalCx = ((left + right) * 0.5f).coerceIn(finalW * 0.5f, (surfaceWidth - finalW * 0.5f).coerceAtLeast(finalW * 0.5f))
         val finalCy = ((top + bottom) * 0.5f).coerceIn(finalH * 0.5f, (surfaceHeight - finalH * 0.5f).coerceAtLeast(finalH * 0.5f))
 
+        val updatedBase = if (initial is ControlElement.Button && !lockAspect) {
+            initial.copy(isRectangular = true)
+        } else {
+            initial
+        }
+
         return withGeometry(
-            initial,
+            updatedBase,
             cx = finalCx / surfaceWidth,
             cy = finalCy / surfaceHeight,
             width = finalW / unit,
             height = finalH / unit
         )
+    }
+
+    /**
+     * Shifts a pick-then-place single control or loose group so its union bounding box centers on
+     * ([targetX], [targetY]). Snaps the drop anchor once as a unit when [snapToGrid] is enabled,
+     * and clamps the entire bounding box to the viewport so relative member spacing is preserved.
+     */
+    fun shiftPreviewGroupTo(
+        preview: List<ControlElement>,
+        targetX: Float,
+        targetY: Float,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        snapToGrid: Boolean
+    ): List<ControlElement> {
+        if (preview.isEmpty()) return preview
+        if (preview.size == 1) {
+            val el = preview[0]
+            val b = toPixelBounds(el, surfaceWidth, surfaceHeight)
+            return listOf(
+                applyAccumulatedDrag(
+                    initial = el,
+                    totalDxPx = targetX - b.cx,
+                    totalDyPx = targetY - b.cy,
+                    surfaceWidth = surfaceWidth,
+                    surfaceHeight = surfaceHeight,
+                    snapToGrid = snapToGrid
+                )
+            )
+        }
+
+        val boundsList = preview.map { toPixelBounds(it, surfaceWidth, surfaceHeight) }
+        val minLeft = boundsList.minOf { it.left }
+        val maxRight = boundsList.maxOf { it.right }
+        val minTop = boundsList.minOf { it.top }
+        val maxBottom = boundsList.maxOf { it.bottom }
+
+        val groupCx = (minLeft + maxRight) * 0.5f
+        val groupCy = (minTop + maxBottom) * 0.5f
+        val groupHalfW = (maxRight - minLeft) * 0.5f
+        val groupHalfH = (maxBottom - minTop) * 0.5f
+
+        val cell = gridCellPx(surfaceWidth, surfaceHeight)
+        var anchorX = if (snapToGrid) round(targetX / cell) * cell else targetX
+        var anchorY = if (snapToGrid) round(targetY / cell) * cell else targetY
+        anchorX = anchorX.coerceIn(groupHalfW, (surfaceWidth - groupHalfW).coerceAtLeast(groupHalfW))
+        anchorY = anchorY.coerceIn(groupHalfH, (surfaceHeight - groupHalfH).coerceAtLeast(groupHalfH))
+
+        val dx = anchorX - groupCx
+        val dy = anchorY - groupCy
+
+        return preview.mapIndexed { idx, el ->
+            val b = boundsList[idx]
+            val newCx = ((b.cx + dx) / surfaceWidth).coerceIn(0f, 1f)
+            val newCy = ((b.cy + dy) / surfaceHeight).coerceIn(0f, 1f)
+            withGeometry(el, cx = newCx, cy = newCy, width = el.width, height = el.height)
+        }
     }
 
     /**

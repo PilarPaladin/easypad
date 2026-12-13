@@ -35,7 +35,7 @@ data class ResolvedControl(
             }
             is ControlElement.Button -> {
                 val r = minOf(width, height) * 0.5f
-                if (width > height * 1.25f) {
+                if (element.resolvesAsRectangular()) {
                     px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
                         py in (cy - height * 0.5f)..(cy + height * 0.5f)
                 } else {
