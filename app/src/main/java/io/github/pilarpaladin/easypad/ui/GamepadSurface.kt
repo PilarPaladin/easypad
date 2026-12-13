@@ -20,10 +20,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.DynamicStickVisualState
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
+import io.github.pilarpaladin.easypad.input.HardwareInputBridge
+import io.github.pilarpaladin.easypad.input.HardwareMaskReceiver
 import io.github.pilarpaladin.easypad.input.ProgressiveTriggerVisualState
 import io.github.pilarpaladin.easypad.input.ResolvedControl
 import io.github.pilarpaladin.easypad.input.TiltSteeringMapper
 import io.github.pilarpaladin.easypad.input.TouchRouter
+import io.github.pilarpaladin.easypad.input.VolumeKeyMapper
 import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ConsoleArtPack
 import io.github.pilarpaladin.easypad.model.ControlElement
@@ -49,6 +52,7 @@ fun GamepadSurface(
     gyroDelta: GyroAimMapper.GyroDelta,
     tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
     tiltSteerX: Float = 0f,
+    hardwareInputBridge: HardwareInputBridge? = null,
     resetNonce: Int = 0,
     interactive: Boolean = true,
     modifier: Modifier = Modifier
@@ -60,6 +64,7 @@ fun GamepadSurface(
             view.transport = transport
             view.haptics = haptics
             view.interactive = interactive
+            view.bindHardwareInputBridge(hardwareInputBridge)
             view.updateMotion(gyroConfig, gyroDelta, tiltSteeringConfig, tiltSteerX)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
@@ -72,7 +77,7 @@ fun GamepadSurface(
     )
 }
 
-private class GamepadView(context: Context) : View(context) {
+private class GamepadView(context: Context) : View(context), HardwareMaskReceiver {
     var transport: GamepadTransport? = null
     var haptics: LocalHapticsEngine? = null
     var interactive: Boolean = true
@@ -90,6 +95,8 @@ private class GamepadView(context: Context) : View(context) {
     private var gyroDelta: GyroAimMapper.GyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
     private var tiltConfig: TiltSteeringConfig = TiltSteeringConfig()
     private var tiltSteerX: Float = 0f
+    private var hardwareInputBridge: HardwareInputBridge? = null
+    private var hardwareInputMask: Int = 0
 
     // Pre-allocated paints & scratch rects for zero-allocation 120 Hz rendering
     private val bgPaint = Paint().apply { color = Color.rgb(18, 18, 22) }
@@ -184,6 +191,37 @@ private class GamepadView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun bindHardwareInputBridge(bridge: HardwareInputBridge?) {
+        if (hardwareInputBridge === bridge) return
+        if (hardwareInputBridge?.receiver === this) {
+            hardwareInputBridge?.receiver = null
+        }
+        hardwareInputBridge = bridge
+        bridge?.receiver = this
+        val syncedMask = bridge?.currentMask ?: 0
+        if (hardwareInputMask != syncedMask) {
+            hardwareInputMask = syncedMask
+            invalidate()
+        }
+    }
+
+    override fun onHardwareMaskChanged(mask: Int, eventTimeMs: Long, isPressEdge: Boolean) {
+        if (hardwareInputMask == mask) return
+        hardwareInputMask = mask
+        if (interactive) {
+            val blended = applyMotionAndHardwareToState(touchState)
+            if (blended != effectiveState) {
+                effectiveState = blended
+                // Transport-before-UI ordering with ~1 ms urgent digital bypass
+                transport?.submitState(effectiveState, eventTimeMs, true)
+            }
+            if (isPressEdge) {
+                haptics?.playDigitalPress()
+            }
+            invalidate()
+        }
+    }
+
     fun updateMotion(
         newGyroConfig: GyroConfig,
         newGyroDelta: GyroAimMapper.GyroDelta,
@@ -199,7 +237,7 @@ private class GamepadView(context: Context) : View(context) {
         tiltConfig = newTiltConfig
         tiltSteerX = newTiltSteerX
         if (changed && interactive) {
-            val blended = applyMotionToState(touchState)
+            val blended = applyMotionAndHardwareToState(touchState)
             if (blended != effectiveState) {
                 effectiveState = blended
                 transport?.submitState(effectiveState, 0L, false)
@@ -208,19 +246,21 @@ private class GamepadView(context: Context) : View(context) {
         }
     }
 
-    private fun applyMotionToState(baseState: GamepadState): GamepadState {
+    private fun applyMotionAndHardwareToState(baseState: GamepadState): GamepadState {
         // Mutual exclusion safeguard: tilt steering and FPS rate gyro never fight over a stick
-        return if (tiltConfig.enabled) {
+        val withMotion = if (tiltConfig.enabled) {
             TiltSteeringMapper.blendIntoState(baseState, tiltSteerX, tiltConfig)
         } else {
             GyroAimMapper.blendIntoState(baseState, gyroDelta, gyroConfig)
         }
+        return VolumeKeyMapper.blendIntoState(withMotion, hardwareInputMask)
     }
 
     fun resetInputState() {
         touchState = router.reset()
         gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
         tiltSteerX = 0f
+        hardwareInputMask = 0
         effectiveState = GamepadState.NEUTRAL
         invalidate()
     }
@@ -317,11 +357,15 @@ private class GamepadView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        if (hardwareInputBridge?.receiver === this) {
+            hardwareInputBridge?.receiver = null
+        }
         artCache.clear()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        hardwareInputBridge?.receiver = this
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
         }
@@ -413,7 +457,7 @@ private class GamepadView(context: Context) : View(context) {
                 effectiveState = if (action == MotionEvent.ACTION_CANCEL) {
                     GamepadState.NEUTRAL
                 } else {
-                    applyMotionToState(touchState)
+                    applyMotionAndHardwareToState(touchState)
                 }
                 // Transport-before-UI ordering
                 transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
@@ -681,7 +725,7 @@ private class GamepadView(context: Context) : View(context) {
     }
 
     private fun drawButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.Button, layout: GamepadLayout) {
-        val pressed = router.isControlActive(controlIndex)
+        val pressed = router.isControlActive(controlIndex) || VolumeKeyMapper.isButtonPressed(hardwareInputMask, el.button)
         val minDim = minOf(rc.width, rc.height)
         val pack = layout.effectiveArtPack()
 
@@ -762,7 +806,9 @@ private class GamepadView(context: Context) : View(context) {
 
     private fun drawTrigger(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, layout: GamepadLayout) {
         val el = rc.element as ControlElement.Trigger
-        val valNorm = router.getControlTriggerValue(controlIndex)
+        val touchNorm = router.getControlTriggerValue(controlIndex)
+        val hwNorm = if (VolumeKeyMapper.isTriggerPressed(hardwareInputMask, el.side)) 1f else 0f
+        val valNorm = maxOf(touchNorm, hwNorm)
         val pressed = valNorm > 0f
         scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
 
@@ -876,9 +922,11 @@ private class GamepadView(context: Context) : View(context) {
                 ClusterMemberKind.TRIGGER -> {
                     val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
                     val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
-                    val valNorm = if (pressed) router.getControlTriggerValue(controlIndex).coerceAtLeast(if (m.triggerMode == io.github.pilarpaladin.easypad.model.TriggerMode.DIGITAL) 1f else 0f) else 0f
-                    scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                     val side = m.triggerSide ?: TriggerSide.LEFT
+                    val touchNorm = if (pressed) router.getControlTriggerValue(controlIndex).coerceAtLeast(if (m.triggerMode == io.github.pilarpaladin.easypad.model.TriggerMode.DIGITAL) 1f else 0f) else 0f
+                    val hwNorm = if (VolumeKeyMapper.isTriggerPressed(hardwareInputMask, side)) 1f else 0f
+                    val valNorm = maxOf(touchNorm, hwNorm)
+                    scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                     val trigPressedBmpPaint = pressedTriggerBitmapPaintFor(side)
                     val trigBmp = if (useArt) artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(pack, side)) else null
                     if (trigBmp != null) {
@@ -913,6 +961,7 @@ private class GamepadView(context: Context) : View(context) {
                     }
                 }
                 ClusterMemberKind.BUTTON -> {
+                    val btnPressed = pressed || VolumeKeyMapper.isButtonPressed(hardwareInputMask, m.button)
                     val isRect = m.isRectangularMember()
                     val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
                     val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
@@ -927,12 +976,12 @@ private class GamepadView(context: Context) : View(context) {
                             } else {
                                 scratchRect.set(mx - mr, my - mr, mx + mr, my + mr)
                             }
-                            canvas.drawBitmap(bmp, null, scratchRect, if (pressed) pressedBitmapPaintFor(m.button) else bitmapPaint)
+                            canvas.drawBitmap(bmp, null, scratchRect, if (btnPressed) pressedBitmapPaintFor(m.button) else bitmapPaint)
                             if (!artSpec.includesGlyph) {
                                 glyphDrawer.drawButtonGlyph(
                                     canvas, m.button, m.label, layout.glyphStyle,
                                     mx, my, mr, (if (isRect) mw * 0.78f else mr * 1.55f),
-                                    Color.WHITE, layout.theme.pressedFillArgb, pressed
+                                    Color.WHITE, layout.theme.pressedFillArgb, btnPressed
                                 )
                             }
                             continue
@@ -942,18 +991,18 @@ private class GamepadView(context: Context) : View(context) {
                     val faceSlot = FaceButtonColors.faceSlotIndex(m.button)
                     val hasClassicFaceColor = faceSlot in 0..3 && faceSlotHasColor[faceSlot]
                     val fillPaint = when {
-                        pressed && hasClassicFaceColor -> facePressedFillPaints[faceSlot]
-                        pressed -> fillPressedPaint
+                        btnPressed && hasClassicFaceColor -> facePressedFillPaints[faceSlot]
+                        btnPressed -> fillPressedPaint
                         else -> fillRestPaint
                     }
                     val contentColor = when {
-                        pressed && hasClassicFaceColor -> facePressedGlyphColors[faceSlot]
-                        pressed -> pressedLabelColor
+                        btnPressed && hasClassicFaceColor -> facePressedGlyphColors[faceSlot]
+                        btnPressed -> pressedLabelColor
                         hasClassicFaceColor -> faceIdleAccents[faceSlot]
                         else -> restLabelColor
                     }
                     val activeStrokePaint = when {
-                        pressed && hasClassicFaceColor -> facePressedStrokePaints[faceSlot]
+                        btnPressed && hasClassicFaceColor -> facePressedStrokePaints[faceSlot]
                         hasClassicFaceColor -> {
                             iconicStrokePaint.color = faceIdleAccents[faceSlot]
                             iconicStrokePaint
@@ -969,7 +1018,7 @@ private class GamepadView(context: Context) : View(context) {
                         glyphDrawer.drawButtonGlyph(
                             canvas, m.button, m.label, layout.glyphStyle,
                             mx, my, mr, mw * 0.80f,
-                            contentColor, layout.theme.pressedFillArgb, pressed
+                            contentColor, layout.theme.pressedFillArgb, btnPressed
                         )
                     } else {
                         canvas.drawCircle(mx, my, mr, fillPaint)
@@ -977,7 +1026,7 @@ private class GamepadView(context: Context) : View(context) {
                         glyphDrawer.drawButtonGlyph(
                             canvas, m.button, m.label, layout.glyphStyle,
                             mx, my, mr, mr * 1.65f,
-                            contentColor, layout.theme.pressedFillArgb, pressed
+                            contentColor, layout.theme.pressedFillArgb, btnPressed
                         )
                     }
                 }

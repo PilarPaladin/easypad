@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -36,12 +37,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
+import io.github.pilarpaladin.easypad.input.HardwareInputBridge
 import io.github.pilarpaladin.easypad.input.TiltSensorController
+import io.github.pilarpaladin.easypad.input.VolumeKeyMapper
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
+import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 import io.github.pilarpaladin.easypad.storage.AppPreferences
 import io.github.pilarpaladin.easypad.storage.LayoutRepository
 import io.github.pilarpaladin.easypad.transport.BluetoothHidService
@@ -61,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private var pendingExportLayout: GamepadLayout? = null
     private var gyroConfig by mutableStateOf(GyroConfig())
     private var tiltSteeringConfig by mutableStateOf(TiltSteeringConfig())
+    private var volumeButtonConfig by mutableStateOf(VolumeButtonConfig())
     private var hapticsConfig by mutableStateOf(HapticsConfig())
     private var editorGridSnap by mutableStateOf(true)
     private var gyroDelta by mutableStateOf(GyroAimMapper.GyroDelta(0f, 0f))
@@ -68,9 +73,13 @@ class MainActivity : ComponentActivity() {
     private var surfaceResetNonce by mutableIntStateOf(0)
     private var bondedDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var telemetrySnapshot by mutableStateOf<LatencyTelemetry.TelemetrySummary?>(null)
+    private var isResumed = false
     private var isWindowFocused by mutableStateOf(true)
     private var isPanelOpen by mutableStateOf(false)
     private var isBound = false
+
+    private val volumeKeyMapper = VolumeKeyMapper()
+    private val hardwareInputBridge = HardwareInputBridge()
 
     private lateinit var hapticsEngine: LocalHapticsEngine
     private lateinit var gyroController: GyroSensorController
@@ -94,6 +103,7 @@ class MainActivity : ComponentActivity() {
             hidService = null
             bondedDevices = emptyList()
             clearActiveMotionOutputs(recenterTilt = true)
+            clearVolumeKeys()
             surfaceResetNonce++
         }
     }
@@ -195,6 +205,7 @@ class MainActivity : ComponentActivity() {
                     val saved = appPreferences.settingsFlow.first()
                     gyroConfig = saved.gyroConfig
                     tiltSteeringConfig = saved.tiltSteeringConfig
+                    volumeButtonConfig = saved.volumeButtonConfig
                     hapticsConfig = saved.hapticsConfig
                     editorGridSnap = saved.editorGridSnap
                     layoutRepository.findById(saved.activeLayoutId)?.let {
@@ -208,6 +219,7 @@ class MainActivity : ComponentActivity() {
                     val nowConnected = connState is TransportConnectionState.Connected
                     if (wasConnected && !nowConnected) {
                         clearActiveMotionOutputs(recenterTilt = true)
+                        clearVolumeKeys()
                         surfaceResetNonce++
                     }
                     wasConnected = nowConnected
@@ -226,6 +238,9 @@ class MainActivity : ComponentActivity() {
                     if (!active || !tiltSteeringConfig.enabled) {
                         tiltSteerXState.floatValue = 0f
                     }
+                    if (!active) {
+                        clearVolumeKeys()
+                    }
                 }
 
                 LaunchedEffect(hapticsConfig) {
@@ -243,6 +258,7 @@ class MainActivity : ComponentActivity() {
                         gyroDelta = gyroDelta,
                         tiltSteeringConfig = tiltSteeringConfig,
                         tiltSteerX = tiltSteerXState.floatValue,
+                        hardwareInputBridge = hardwareInputBridge,
                         resetNonce = surfaceResetNonce,
                         interactive = !isPanelOpen && !isEditing,
                         modifier = Modifier.fillMaxSize()
@@ -292,6 +308,7 @@ class MainActivity : ComponentActivity() {
                             tiltSteeringConfig = tiltSteeringConfig,
                             isTiltAvailable = tiltController.isHardwareAvailable,
                             tiltSensorSource = tiltController.sensorSourceLabel,
+                            volumeButtonConfig = volumeButtonConfig,
                             hapticsConfig = hapticsConfig,
                             isVibratorAvailable = hapticsEngine.isHardwareAvailable,
                             telemetrySummary = telemetrySnapshot,
@@ -392,6 +409,12 @@ class MainActivity : ComponentActivity() {
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
+                            onVolumeButtonConfigChanged = { updated ->
+                                volumeButtonConfig = updated
+                                clearVolumeKeys()
+                                service?.flushNeutral()
+                                scope.launch { appPreferences.setVolumeButtonConfig(updated) }
+                            },
                             onHapticsConfigChanged = { updated ->
                                 hapticsConfig = updated
                                 scope.launch { appPreferences.setHapticsConfig(updated) }
@@ -412,6 +435,7 @@ class MainActivity : ComponentActivity() {
                             onQuitApp = {
                                 gyroController.release()
                                 tiltController.release()
+                                clearVolumeKeys()
                                 service?.quitAndTeardown()
                                 if (isBound) {
                                     unbindService(serviceConnection)
@@ -426,6 +450,7 @@ class MainActivity : ComponentActivity() {
                                     gyroController.release()
                                     tiltController.release()
                                     clearActiveMotionOutputs(recenterTilt = false)
+                                    clearVolumeKeys()
                                     service?.flushNeutral()
                                 }
                                 if (panel == ActivePanel.CONNECTION) {
@@ -499,6 +524,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun clearVolumeKeys() {
+        volumeKeyMapper.clear()
+        hardwareInputBridge.setMask(0, 0L, false)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && editingLayout == null
+            val consumed = volumeKeyMapper.handleKeyEvent(
+                keyCode = code,
+                action = event.action,
+                repeatCount = event.repeatCount,
+                config = volumeButtonConfig,
+                isGameplayActive = gameplayActive
+            )
+            if (volumeKeyMapper.lastStateChanged) {
+                hardwareInputBridge.setMask(
+                    mask = volumeKeyMapper.packedMask,
+                    eventTimeMs = event.eventTime,
+                    isPressEdge = volumeKeyMapper.lastEdgeWasPress
+                )
+            }
+            if (consumed) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         isWindowFocused = hasFocus
@@ -509,38 +562,46 @@ class MainActivity : ComponentActivity() {
             if (::gyroController.isInitialized) gyroController.release()
             if (::tiltController.isInitialized) tiltController.release()
             clearActiveMotionOutputs(recenterTilt = false)
+            clearVolumeKeys()
             hidService?.flushNeutral()
         }
     }
 
     override fun onPause() {
         super.onPause()
+        isResumed = false
         isWindowFocused = false
         surfaceResetNonce++
         gyroController.release()
         tiltController.release()
         clearActiveMotionOutputs(recenterTilt = false)
+        clearVolumeKeys()
         hidService?.flushNeutral()
     }
 
     override fun onStop() {
         super.onStop()
+        isResumed = false
         isWindowFocused = false
         gyroController.release()
         tiltController.release()
         clearActiveMotionOutputs(recenterTilt = false)
+        clearVolumeKeys()
         hidService?.flushNeutral()
     }
 
     override fun onResume() {
         super.onResume()
+        isResumed = true
         isWindowFocused = true
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        isResumed = false
         gyroController.release()
         tiltController.release()
+        clearVolumeKeys()
         layoutRepository.close()
         if (isBound) {
             unbindService(serviceConnection)

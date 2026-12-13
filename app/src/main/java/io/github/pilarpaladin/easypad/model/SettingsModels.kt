@@ -51,3 +51,47 @@ data class TiltSteeringConfig(
         val DEADZONE_STEPS_DEG = listOf(0f, 2f, 3f, 5f, 8f, 10f)
     }
 }
+
+@Serializable
+enum class VolumeButtonTarget(
+    val label: String,
+    val shortLabel: String,
+    val button: GamepadButton? = null,
+    val triggerSide: TriggerSide? = null
+) {
+    NONE("None (Normal Volume)", "—"),
+    L1("L1 / LB", "LB", button = GamepadButton.L1),
+    R1("R1 / RB", "RB", button = GamepadButton.R1),
+    L2("L2 / LT", "LT", triggerSide = TriggerSide.LEFT),
+    R2("R2 / RT", "RT", triggerSide = TriggerSide.RIGHT),
+    L3("L3", "L3", button = GamepadButton.L3),
+    R3("R3", "R3", button = GamepadButton.R3),
+    SOUTH("A / Cross (South)", "A", button = GamepadButton.SOUTH),
+    EAST("B / Circle (East)", "B", button = GamepadButton.EAST),
+    NORTH("X / Square (West)", "X", button = GamepadButton.NORTH), // BTN_X Bit 3 (physical left)
+    WEST("Y / Triangle (North)", "Y", button = GamepadButton.WEST), // BTN_Y Bit 4 (physical top)
+    START("Start / Menu", "Start", button = GamepadButton.START),
+    BACK("Back / View", "Back", button = GamepadButton.BACK),
+    GUIDE("Guide / Home", "Home", button = GamepadButton.GUIDE),
+    SHARE("Share / Capture", "Share", button = GamepadButton.SHARE)
+}
+
+@Serializable
+data class VolumeButtonConfig(
+    val enabled: Boolean = false,
+    val volumeUpTarget: VolumeButtonTarget = VolumeButtonTarget.NONE,
+    val volumeDownTarget: VolumeButtonTarget = VolumeButtonTarget.NONE
+) {
+    fun swapped(): VolumeButtonConfig = copy(
+        volumeUpTarget = volumeDownTarget,
+        volumeDownTarget = volumeUpTarget
+    )
+
+    fun summaryLabel(): String {
+        if (!enabled) return "Off"
+        if (volumeUpTarget == VolumeButtonTarget.NONE && volumeDownTarget == VolumeButtonTarget.NONE) {
+            return "Unmapped"
+        }
+        return "${volumeUpTarget.shortLabel} / ${volumeDownTarget.shortLabel}"
+    }
+}

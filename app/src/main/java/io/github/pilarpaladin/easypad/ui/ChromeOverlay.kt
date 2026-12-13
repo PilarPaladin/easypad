@@ -61,13 +61,14 @@ import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
 import io.github.pilarpaladin.easypad.model.HapticsStrength
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
+import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
 import kotlinx.coroutines.launch
 
 enum class ActivePanel { NONE, CONNECTION, MENU }
 
-enum class MenuPage { ROOT, LAYOUT, MOTION, HAPTICS, ABOUT }
+enum class MenuPage { ROOT, LAYOUT, MOTION, VOLUME_KEYS, HAPTICS, ABOUT }
 
 @Composable
 fun ChromeOverlay(
@@ -81,6 +82,7 @@ fun ChromeOverlay(
     tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
     isTiltAvailable: Boolean = false,
     tiltSensorSource: String = "Unavailable",
+    volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
     telemetrySummary: LatencyTelemetry.TelemetrySummary?,
@@ -96,6 +98,7 @@ fun ChromeOverlay(
     onGyroConfigChanged: (GyroConfig) -> Unit,
     onTiltSteeringConfigChanged: (TiltSteeringConfig) -> Unit = {},
     onRecenterTiltSteering: () -> Unit = {},
+    onVolumeButtonConfigChanged: (VolumeButtonConfig) -> Unit = {},
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
     onTestHapticPulse: (HapticsStrength) -> Unit,
     onMenuConfirmHaptic: () -> Unit,
@@ -240,6 +243,7 @@ fun ChromeOverlay(
                                             gyroConfig.enabled && isGyroAvailable -> "Gyro"
                                             else -> "Off"
                                         },
+                                        volumeStatusLabel = volumeButtonConfig.summaryLabel(),
                                         hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable,
                                         onOpenPage = { menuPage = it },
                                         onQuitApp = {
@@ -288,6 +292,10 @@ fun ChromeOverlay(
                                         onConfigChanged = onGyroConfigChanged,
                                         onTiltConfigChanged = onTiltSteeringConfigChanged,
                                         onRecenterTilt = onRecenterTiltSteering
+                                    )
+                                    MenuPage.VOLUME_KEYS -> VolumeButtonSettingsPanel(
+                                        config = volumeButtonConfig,
+                                        onConfigChanged = onVolumeButtonConfigChanged
                                     )
                                     MenuPage.HAPTICS -> HapticsSettingsPanel(
                                         config = hapticsConfig,
@@ -399,6 +407,7 @@ private fun HoldToOpenPill(
 private fun MenuRootContent(
     activeLayoutName: String,
     motionStatusLabel: String,
+    volumeStatusLabel: String,
     hapticsEnabled: Boolean,
     onOpenPage: (MenuPage) -> Unit,
     onQuitApp: () -> Unit
@@ -406,6 +415,7 @@ private fun MenuRootContent(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
         MenuNavRow("Motion", motionStatusLabel) { onOpenPage(MenuPage.MOTION) }
+        MenuNavRow("Volume Buttons", volumeStatusLabel) { onOpenPage(MenuPage.VOLUME_KEYS) }
         MenuNavRow("Haptics", if (hapticsEnabled) "On" else "Off") { onOpenPage(MenuPage.HAPTICS) }
         MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }
         MenuNavRow("Quit", "Disconnect & Exit", accentColor = Color(0xFF9AA0B0)) { onQuitApp() }

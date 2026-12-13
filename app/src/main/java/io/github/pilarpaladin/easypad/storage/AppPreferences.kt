@@ -13,6 +13,8 @@ import io.github.pilarpaladin.easypad.model.HapticsStrength
 import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TiltBlendMode
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
+import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
+import io.github.pilarpaladin.easypad.model.VolumeButtonTarget
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,6 +24,7 @@ data class PersistedAppSettings(
     val activeLayoutId: String = BuiltInPresets.XBOX.id,
     val gyroConfig: GyroConfig = GyroConfig(),
     val tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
+    val volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
     val hapticsConfig: HapticsConfig = HapticsConfig(),
     val editorGridSnap: Boolean = true
 )
@@ -38,6 +41,9 @@ class AppPreferences(private val context: Context) {
     private val keyTiltMaxAngleDeg = floatPreferencesKey("tilt_steering_max_angle_deg")
     private val keyTiltDeadzoneDeg = floatPreferencesKey("tilt_steering_deadzone_deg")
     private val keyTiltInvertAxis = booleanPreferencesKey("tilt_steering_invert_axis")
+    private val keyVolumeEnabled = booleanPreferencesKey("volume_buttons_enabled")
+    private val keyVolumeUpTarget = stringPreferencesKey("volume_up_target")
+    private val keyVolumeDownTarget = stringPreferencesKey("volume_down_target")
     private val keyHapticsEnabled = booleanPreferencesKey("haptics_enabled")
     private val keyHapticsStrength = stringPreferencesKey("haptics_strength")
     private val keyHapticsAnalogTicks = booleanPreferencesKey("haptics_analog_ticks")
@@ -56,6 +62,12 @@ class AppPreferences(private val context: Context) {
         val strength = runCatching {
             HapticsStrength.valueOf(prefs[keyHapticsStrength] ?: HapticsStrength.MEDIUM.name)
         }.getOrDefault(HapticsStrength.MEDIUM)
+        val volUpTarget = runCatching {
+            VolumeButtonTarget.valueOf(prefs[keyVolumeUpTarget] ?: VolumeButtonTarget.NONE.name)
+        }.getOrDefault(VolumeButtonTarget.NONE)
+        val volDownTarget = runCatching {
+            VolumeButtonTarget.valueOf(prefs[keyVolumeDownTarget] ?: VolumeButtonTarget.NONE.name)
+        }.getOrDefault(VolumeButtonTarget.NONE)
 
         val rawTiltEnabled = prefs[keyTiltEnabled] ?: false
         val rawGyroEnabled = prefs[keyGyroEnabled] ?: false
@@ -82,6 +94,11 @@ class AppPreferences(private val context: Context) {
                 ),
                 deadzoneDeg = rawDeadzone.coerceIn(0f, 10f),
                 invertAxis = prefs[keyTiltInvertAxis] ?: false
+            ),
+            volumeButtonConfig = VolumeButtonConfig(
+                enabled = prefs[keyVolumeEnabled] ?: false,
+                volumeUpTarget = volUpTarget,
+                volumeDownTarget = volDownTarget
             ),
             hapticsConfig = HapticsConfig(
                 enabled = prefs[keyHapticsEnabled] ?: true,
@@ -122,6 +139,14 @@ class AppPreferences(private val context: Context) {
             if (config.enabled) {
                 it[keyGyroEnabled] = false
             }
+        }
+    }
+
+    suspend fun setVolumeButtonConfig(config: VolumeButtonConfig) {
+        context.easyPadDataStore.edit {
+            it[keyVolumeEnabled] = config.enabled
+            it[keyVolumeUpTarget] = config.volumeUpTarget.name
+            it[keyVolumeDownTarget] = config.volumeDownTarget.name
         }
     }
 
