@@ -2,6 +2,7 @@ package io.github.pilarpaladin.easypad.ui
 
 import io.github.pilarpaladin.easypad.model.ConsoleArtPack
 import io.github.pilarpaladin.easypad.model.GamepadButton
+import io.github.pilarpaladin.easypad.model.TriggerSide
 
 /**
  * Pure-Kotlin classic face-button colour mapping for idle and pressed states.
@@ -66,6 +67,27 @@ object FaceButtonColors {
         useIconicFaceColors: Boolean
     ): ButtonColorSet? {
         val idle = idleAccentArgbOrNull(pack, button, useIconicFaceColors) ?: return null
+        return buildColorSet(idle)
+    }
+
+    /**
+     * Per-side trigger accent colours for consoles whose left/right triggers have distinct colours
+     * (e.g. Switch 2 cyan ZL vs coral-red ZR), so pressed highlights match the trigger's own colour.
+     */
+    fun triggerAccentArgbOrNull(pack: ConsoleArtPack, side: TriggerSide): Int? = when (pack) {
+        ConsoleArtPack.SWITCH_2 -> when (side) {
+            TriggerSide.LEFT -> 0xFF38BDF8.toInt()  // Switch 2 Cyan ZL
+            TriggerSide.RIGHT -> 0xFFF43F5E.toInt() // Switch 2 Coral-Red ZR
+        }
+        else -> null
+    }
+
+    fun resolveTriggerOrNull(pack: ConsoleArtPack, side: TriggerSide): ButtonColorSet? {
+        val idle = triggerAccentArgbOrNull(pack, side) ?: return null
+        return buildColorSet(idle)
+    }
+
+    private fun buildColorSet(idle: Int): ButtonColorSet {
         val pressedFill = derivePressedFill(idle)
         val pressedStroke = derivePressedStroke(idle)
         val pressedGlyph = if (VectorGlyphDrawer.shouldUseDarkText(pressedFill)) {

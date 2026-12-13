@@ -2,6 +2,7 @@ package io.github.pilarpaladin.easypad.ui
 
 import io.github.pilarpaladin.easypad.model.ConsoleArtPack
 import io.github.pilarpaladin.easypad.model.GamepadButton
+import io.github.pilarpaladin.easypad.model.TriggerSide
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -59,5 +60,27 @@ class FaceButtonColorsTest {
         }
         assertNull(FaceButtonColors.resolveOrNull(ConsoleArtPack.XBOX, GamepadButton.SOUTH, useIconicFaceColors = false))
         assertNotNull(FaceButtonColors.resolveOrNull(ConsoleArtPack.GAMECUBE, GamepadButton.SOUTH, useIconicFaceColors = true))
+    }
+
+    @Test
+    fun switch2TriggersUseDistinctCyanAndCoralRedPressedColours() {
+        val zl = FaceButtonColors.resolveTriggerOrNull(ConsoleArtPack.SWITCH_2, TriggerSide.LEFT)!!
+        val zr = FaceButtonColors.resolveTriggerOrNull(ConsoleArtPack.SWITCH_2, TriggerSide.RIGHT)!!
+
+        assertNotEquals(zl.pressedBitmapTintArgb, zr.pressedBitmapTintArgb)
+        assertTrue("Switch 2 ZL pressed must stay cyan/blue-dominant", blue(zl.pressedFillArgb) > red(zl.pressedFillArgb))
+        assertTrue(
+            "Switch 2 ZR pressed fill must stay red-dominant",
+            red(zr.pressedFillArgb) > green(zr.pressedFillArgb) && red(zr.pressedFillArgb) > blue(zr.pressedFillArgb)
+        )
+        assertTrue(
+            "Switch 2 ZR pressed bitmap tint must stay red-dominant",
+            red(zr.pressedBitmapTintArgb) > green(zr.pressedBitmapTintArgb) && red(zr.pressedBitmapTintArgb) > blue(zr.pressedBitmapTintArgb)
+        )
+
+        for (pack in listOf(ConsoleArtPack.XBOX, ConsoleArtPack.PLAYSTATION, ConsoleArtPack.SWITCH, ConsoleArtPack.STEAM_DECK, ConsoleArtPack.WII_U, ConsoleArtPack.GAMECUBE, ConsoleArtPack.NONE)) {
+            assertNull("$pack LEFT trigger should use theme highlight", FaceButtonColors.resolveTriggerOrNull(pack, TriggerSide.LEFT))
+            assertNull("$pack RIGHT trigger should use theme highlight", FaceButtonColors.resolveTriggerOrNull(pack, TriggerSide.RIGHT))
+        }
     }
 }

@@ -142,6 +142,17 @@ private class GamepadView(context: Context) : View(context) {
         }
     }
     private val facePressedBitmapPaints = Array(4) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    // Pre-allocated per-trigger-side pressed paints (LEFT=0, RIGHT=1) for dual-tone triggers (e.g. Switch 2 cyan ZL / red ZR)
+    private val triggerSlotHasColor = BooleanArray(2)
+    private val triggerPressedGlyphColors = IntArray(2)
+    private val triggerPressedFillPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
+    private val triggerPressedStrokePaints = Array(2) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+        }
+    }
+    private val triggerPressedBitmapPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
     private val scratchRect = RectF()
     private val exclusionRects = listOf(Rect(), Rect())
 
@@ -226,11 +237,55 @@ private class GamepadView(context: Context) : View(context) {
                 facePressedBitmapPaints[slot].colorFilter = pressedBitmapPaint.colorFilter
             }
         }
+
+        // Pre-populate per-side trigger pressed paints once per layout change (e.g. Switch 2 cyan ZL / coral-red ZR)
+        val triggerSides = arrayOf(TriggerSide.LEFT, TriggerSide.RIGHT)
+        for (slot in 0..1) {
+            val spec = FaceButtonColors.resolveTriggerOrNull(pack, triggerSides[slot])
+            if (spec != null) {
+                triggerSlotHasColor[slot] = true
+                triggerPressedGlyphColors[slot] = spec.pressedGlyphArgb
+                triggerPressedFillPaints[slot].color = spec.pressedFillArgb
+                triggerPressedStrokePaints[slot].color = spec.pressedStrokeArgb
+                triggerPressedBitmapPaints[slot].colorFilter =
+                    PorterDuffColorFilter(spec.pressedBitmapTintArgb, PorterDuff.Mode.SRC_ATOP)
+            } else {
+                triggerSlotHasColor[slot] = false
+                triggerPressedBitmapPaints[slot].colorFilter = pressedBitmapPaint.colorFilter
+            }
+        }
+    }
+
+    private fun triggerSlotIndex(side: TriggerSide): Int = if (side == TriggerSide.LEFT) 0 else 1
+
+    private fun pressedTriggerBitmapPaintFor(side: TriggerSide): Paint {
+        val slot = triggerSlotIndex(side)
+        return if (triggerSlotHasColor[slot]) triggerPressedBitmapPaints[slot] else pressedBitmapPaint
+    }
+
+    private fun pressedTriggerFillPaintFor(side: TriggerSide): Paint {
+        val slot = triggerSlotIndex(side)
+        return if (triggerSlotHasColor[slot]) triggerPressedFillPaints[slot] else fillPressedPaint
+    }
+
+    private fun pressedTriggerStrokePaintFor(side: TriggerSide, pressed: Boolean): Paint {
+        val slot = triggerSlotIndex(side)
+        return if (pressed && triggerSlotHasColor[slot]) triggerPressedStrokePaints[slot] else strokePaint
+    }
+
+    private fun pressedTriggerLabelColorFor(side: TriggerSide): Int {
+        val slot = triggerSlotIndex(side)
+        return if (triggerSlotHasColor[slot]) triggerPressedGlyphColors[slot] else pressedLabelColor
     }
 
     private fun pressedBitmapPaintFor(button: GamepadButton): Paint {
         val slot = FaceButtonColors.faceSlotIndex(button)
-        return if (slot in 0..3 && faceSlotHasColor[slot]) facePressedBitmapPaints[slot] else pressedBitmapPaint
+        if (slot in 0..3 && faceSlotHasColor[slot]) return facePressedBitmapPaints[slot]
+        return when (button) {
+            GamepadButton.L2 -> pressedTriggerBitmapPaintFor(TriggerSide.LEFT)
+            GamepadButton.R2 -> pressedTriggerBitmapPaintFor(TriggerSide.RIGHT)
+            else -> pressedBitmapPaint
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -675,10 +730,11 @@ private class GamepadView(context: Context) : View(context) {
         val pressed = valNorm > 0f
         scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
 
+        val triggerPressedBmpPaint = pressedTriggerBitmapPaintFor(el.side)
         if (layout.usesConsoleArt()) {
             val bmp = artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(layout.effectiveArtPack(), el.side))
             if (bmp != null) {
-                canvas.drawBitmap(bmp, null, scratchRect, if (valNorm >= 0.99f) pressedBitmapPaint else bitmapPaint)
+                canvas.drawBitmap(bmp, null, scratchRect, if (valNorm >= 0.99f) triggerPressedBmpPaint else bitmapPaint)
                 if (pressed && valNorm < 0.99f) {
                     canvas.save()
                     canvas.clipRect(
@@ -687,7 +743,7 @@ private class GamepadView(context: Context) : View(context) {
                         scratchRect.left + scratchRect.width() * valNorm,
                         scratchRect.bottom
                     )
-                    canvas.drawBitmap(bmp, null, scratchRect, pressedBitmapPaint)
+                    canvas.drawBitmap(bmp, null, scratchRect, triggerPressedBmpPaint)
                     canvas.restore()
                 }
                 glyphDrawer.drawFittedText(
@@ -700,10 +756,11 @@ private class GamepadView(context: Context) : View(context) {
             }
         }
 
+        val triggerFillPaint = pressedTriggerFillPaintFor(el.side)
         canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillRestPaint)
         if (pressed) {
             if (valNorm >= 0.99f) {
-                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillPressedPaint)
+                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
             } else {
                 // Visual analog fill bar proportional to pull depth
                 canvas.save()
@@ -713,16 +770,16 @@ private class GamepadView(context: Context) : View(context) {
                     scratchRect.left + scratchRect.width() * valNorm,
                     scratchRect.bottom
                 )
-                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillPressedPaint)
+                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
                 canvas.restore()
             }
         }
-        canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, strokePaint)
+        canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, pressedTriggerStrokePaintFor(el.side, pressed))
         glyphDrawer.drawFittedText(
             canvas, el.label, rc.cx, rc.cy,
             minOf(rc.width, rc.height) * 0.38f,
             rc.width * 0.80f,
-            if (valNorm > 0.5f) pressedLabelColor else restLabelColor
+            if (valNorm > 0.5f) pressedTriggerLabelColorFor(el.side) else restLabelColor
         )
     }
 
@@ -786,34 +843,36 @@ private class GamepadView(context: Context) : View(context) {
                     val valNorm = if (pressed) router.getControlTriggerValue(controlIndex).coerceAtLeast(if (m.triggerMode == io.github.pilarpaladin.easypad.model.TriggerMode.DIGITAL) 1f else 0f) else 0f
                     scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                     val side = m.triggerSide ?: TriggerSide.LEFT
+                    val trigPressedBmpPaint = pressedTriggerBitmapPaintFor(side)
                     val trigBmp = if (useArt) artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(pack, side)) else null
                     if (trigBmp != null) {
-                        canvas.drawBitmap(trigBmp, null, scratchRect, if (valNorm >= 0.99f) pressedBitmapPaint else bitmapPaint)
+                        canvas.drawBitmap(trigBmp, null, scratchRect, if (valNorm >= 0.99f) trigPressedBmpPaint else bitmapPaint)
                         if (valNorm > 0f && valNorm < 0.99f) {
                             canvas.save()
                             canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
-                            canvas.drawBitmap(trigBmp, null, scratchRect, pressedBitmapPaint)
+                            canvas.drawBitmap(trigBmp, null, scratchRect, trigPressedBmpPaint)
                             canvas.restore()
                         }
                         glyphDrawer.drawFittedText(canvas, m.label, mx, my, minOf(mw, mh) * 0.36f, mw * 0.78f, Color.WHITE)
                     } else {
                         val corner = minOf(mw, mh) * 0.35f
+                        val trigFillPaint = pressedTriggerFillPaintFor(side)
                         canvas.drawRoundRect(scratchRect, corner, corner, fillRestPaint)
                         if (valNorm > 0f) {
                             if (valNorm >= 0.99f) {
-                                canvas.drawRoundRect(scratchRect, corner, corner, fillPressedPaint)
+                                canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                             } else {
                                 canvas.save()
                                 canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
-                                canvas.drawRoundRect(scratchRect, corner, corner, fillPressedPaint)
+                                canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                                 canvas.restore()
                             }
                         }
-                        canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
+                        canvas.drawRoundRect(scratchRect, corner, corner, pressedTriggerStrokePaintFor(side, valNorm > 0f))
                         glyphDrawer.drawFittedText(
                             canvas, m.label, mx, my,
                             minOf(mw, mh) * 0.38f, mw * 0.80f,
-                            if (valNorm > 0.5f) pressedLabelColor else restLabelColor
+                            if (valNorm > 0.5f) pressedTriggerLabelColorFor(side) else restLabelColor
                         )
                     }
                 }
