@@ -121,6 +121,7 @@ fun ChromeOverlay(
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
     onTestHapticProfile: (HapticsProfile) -> Unit,
     onMenuConfirmHaptic: () -> Unit,
+    onOpenHowToConnect: () -> Unit,
     onOpenGitHub: () -> Unit,
     onQuitApp: () -> Unit,
     onActivePanelChanged: (ActivePanel) -> Unit,
@@ -268,6 +269,10 @@ fun ChromeOverlay(
                                         onOpenProfiles = { activePanel = ActivePanel.PROFILES },
                                         onOpenFeatures = { activePanel = ActivePanel.FEATURES },
                                         onOpenPage = { menuPage = it },
+                                        onOpenHowToConnect = {
+                                            activePanel = ActivePanel.NONE
+                                            onOpenHowToConnect()
+                                        },
                                         onQuitApp = {
                                             activePanel = ActivePanel.NONE
                                             onQuitApp()
@@ -452,12 +457,14 @@ private fun MenuRootContent(
     onOpenProfiles: () -> Unit,
     onOpenFeatures: () -> Unit,
     onOpenPage: (MenuPage) -> Unit,
+    onOpenHowToConnect: () -> Unit,
     onQuitApp: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MenuNavRow("Profiles", activeProfileName) { onOpenProfiles() }
         MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
         MenuNavRow("Features", featuresStatusLabel) { onOpenFeatures() }
+        MenuNavRow("How to Connect", "Android & PC") { onOpenHowToConnect() }
         MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }
         MenuNavRow("Quit", "Disconnect & Exit", accentColor = Color(0xFF9AA0B0)) { onQuitApp() }
     }

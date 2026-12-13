@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +33,8 @@ fun ConnectionPanel(
     onMakeDiscoverable: () -> Unit,
     onConnectHost: (BluetoothDevice) -> Unit,
     onDisconnect: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onOpenHowToConnect: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (state) {
@@ -104,6 +106,13 @@ fun ConnectionPanel(
                     }
                 }
             }
+        }
+
+        OutlinedButton(
+            onClick = onOpenHowToConnect,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("How to Connect", color = Color(0xFF8AB4F8))
         }
     }
 }

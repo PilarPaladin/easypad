@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
     private var isResumed = false
     private var isWindowFocused by mutableStateOf(true)
     private var isPanelOpen by mutableStateOf(false)
+    private var showHowToConnect by mutableStateOf(false)
     private var isBound = false
     private var isHydrated by mutableStateOf(false)
     private var corruptProfilesNotice by mutableStateOf<String?>(null)
@@ -367,6 +368,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isEditing = editingLayout != null
+                val anyPanelOpen = isPanelOpen || showHowToConnect
                 var showExitLockPill by remember { mutableStateOf(false) }
 
                 LaunchedEffect(exitLockHintNonce) {
@@ -377,8 +379,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(isPanelOpen, isEditing, exitLockEnabled) {
-                    if (isPanelOpen || isEditing || !exitLockEnabled) {
+                LaunchedEffect(anyPanelOpen, isEditing, exitLockEnabled) {
+                    if (anyPanelOpen || isEditing || !exitLockEnabled) {
                         exitLockGuard.reset()
                         showExitLockPill = false
                     }
@@ -386,11 +388,11 @@ class MainActivity : ComponentActivity() {
 
                 // Accidental Exit Lock: intercepts Back only during unobstructed gameplay;
                 // overlays (ChromeOverlay / LayoutEditorOverlay) register inner BackHandlers and close on first press.
-                BackHandler(enabled = exitLockEnabled && !isPanelOpen && !isEditing) {
+                BackHandler(enabled = exitLockEnabled && !anyPanelOpen && !isEditing) {
                     when (
                         exitLockGuard.onBackPressed(
                             lockEnabled = exitLockEnabled,
-                            hasOpenOverlay = isPanelOpen || isEditing,
+                            hasOpenOverlay = anyPanelOpen || isEditing,
                             nowUptimeMs = SystemClock.uptimeMillis()
                         )
                     ) {
@@ -409,10 +411,10 @@ class MainActivity : ComponentActivity() {
                     tiltSteeringConfig,
                     shakeActionConfig,
                     isWindowFocused,
-                    isPanelOpen,
+                    anyPanelOpen,
                     isEditing
                 ) {
-                    val active = isWindowFocused && !isPanelOpen && !isEditing
+                    val active = isWindowFocused && !anyPanelOpen && !isEditing
                     val effectiveGyro = if (tiltSteeringConfig.enabled) gyroConfig.copy(enabled = false) else gyroConfig
                     gyroController.update(effectiveGyro, active)
                     tiltController.update(tiltSteeringConfig, active)
@@ -448,12 +450,12 @@ class MainActivity : ComponentActivity() {
                         tiltSteeringConfig = tiltSteeringConfig,
                         stickCurveConfig = stickCurveConfig,
                         triggerProfileConfig = triggerProfileConfig,
-                        overlayOpacity = if (isPanelOpen || isEditing) GamepadProfile.MAX_OVERLAY_OPACITY else overlayOpacity,
+                        overlayOpacity = if (anyPanelOpen || isEditing) GamepadProfile.MAX_OVERLAY_OPACITY else overlayOpacity,
                         motionInputBridge = motionInputBridge,
                         hardwareInputBridge = hardwareInputBridge,
                         surfaceResetBridge = surfaceResetBridge,
                         resetNonce = surfaceResetNonce,
-                        interactive = isWindowFocused && !isPanelOpen && !isEditing
+                        interactive = isWindowFocused && !anyPanelOpen && !isEditing
                     )
 
                     if (isEditing) {
@@ -661,6 +663,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onTestHapticProfile = { hapticsEngine.playTestProfile(it) },
                             onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
+                            onOpenHowToConnect = {
+                                neutralizeAllInputs(recenterTilt = false)
+                                showHowToConnect = true
+                            },
                             onOpenGitHub = {
                                 try {
                                     startActivity(Intent(Intent.ACTION_VIEW, GITHUB_REPO_URL.toUri()))
@@ -707,9 +713,19 @@ class MainActivity : ComponentActivity() {
                                     onRetry = {
                                         service?.initializeHid()
                                         bondedDevices = service?.getBondedDevices().orEmpty()
+                                    },
+                                    onOpenHowToConnect = {
+                                        neutralizeAllInputs(recenterTilt = false)
+                                        showHowToConnect = true
                                     }
                                 )
                             }
+                        )
+                    }
+
+                    if (showHowToConnect) {
+                        HowToConnectPanel(
+                            onDismiss = { showHowToConnect = false }
                         )
                     }
 
@@ -742,7 +758,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (showExitLockPill && !isPanelOpen && !isEditing && corruptProfilesNotice == null) {
+                    if (showExitLockPill && !anyPanelOpen && !isEditing && corruptProfilesNotice == null) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -1096,7 +1112,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && editingLayout == null
+            val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && !showHowToConnect && editingLayout == null
             val releaseRunnable = if (code == KeyEvent.KEYCODE_VOLUME_UP) {
                 releaseVolUpRunnable
             } else {
