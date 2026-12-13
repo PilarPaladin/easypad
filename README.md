@@ -1,86 +1,136 @@
 # EasyPad
 
-**Turn your Android phone or tablet into a low-latency Bluetooth gamepad. No host drivers, no companion app.**
+**Turn your Android phone or tablet into a low-latency Bluetooth gamepad—no PC drivers, no companion app, no cables.**
 
-EasyPad registers as a standard Bluetooth Classic HID gamepad using Android's `BluetoothHidDevice` API (Android 9+ / API 28+). Pair it with a PC, laptop, Android phone/tablet, Android TV, or any other host that accepts a Bluetooth HID gamepad, and your touchscreen becomes the controller.
+EasyPad turns your touchscreen into a standard Bluetooth gamepad that pairs directly with Windows, Linux, macOS, Android, and Android TV.
 
-- **Package:** `io.github.pilarpaladin.easypad`
-- **Min SDK:** 28 (Android 9) · **Target/Compile SDK:** 36
-- **Stack:** Kotlin, Jetpack Compose (Material 3), single-module app, R8-minified release builds
+<p align="center"> <img src="docs/screenshots/gamepad.jpg" alt="EasyPad Xbox controller layout" width="820" /> </p>
+
+**[Download the latest APK from Releases](https://github.com/PilarPaladin/easypad/releases/latest)** · Requires **Android 9 (API 28)** or newer
 
 ---
 
-## Table of Contents
+## Quick Start
 
-- [Features](#features)
-- [How It Works](#how-it-works)
-- [Host Compatibility & Limitations](#host-compatibility--limitations)
-- [Getting Started](#getting-started)
-- [Using EasyPad](#using-easypad)
-- [Layout Editor](#layout-editor)
-- [Building From Source](#building-from-source)
-- [Project Structure](#project-structure)
-- [Testing](#testing)
-- [Release Builds & Signing](#release-builds--signing)
-- [Privacy & Permissions](#privacy--permissions)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
+1. **Install** the latest `EasyPad` APK from [Releases](https://github.com/PilarPaladin/easypad/releases/latest) and grant the Bluetooth permission when asked.
+2. **Hold** the **Status pill** at the top center (\~600 ms) to open the Connection panel.
+3. Tap **Discoverable** so your phone becomes visible.
+4. On your PC, tablet, or TV, open Bluetooth settings and pair with your phone.
+5. Once connected, the panel closes and the controller is live.
+
+Need platform-specific steps? Open **How to Connect** from either the Connection panel or the main **Menu**. To reconnect next time, hold the Status pill and tap your device under **Paired Hosts**.
+
+---
+
+## Compatibility
+
+EasyPad works as a standard **Bluetooth Classic HID** gamepad (no companion server required).
+
+| Host | What to expect |
+| --- | --- |
+| **Android / Android TV** | Plug-and-play. Works right away with games, emulators, and UI navigation. |
+| **Windows** | Shows up as a standard DirectInput / generic HID gamepad. Works great with **Steam Input**, emulators, and raw-HID games. Bind controls once in Steam (*Settings → Controller*) or your emulator. To test inputs on Windows, press `Win + R` → type `joy.cpl` → **Properties** *(avoid online browser gamepad testers—they often misread generic HID controllers)*. XInput-only games require Steam Input or a wrapper. |
+| **Linux** | Standard `hid-input` gamepad (`evtest`, `jstest`, Steam, emulators). |
+| **macOS** | Recognized as a generic Bluetooth HID gamepad. |
+
+**Good to know before pairing:**
+
+* **No Nintendo Switch / console support:** Stock Android blocks apps from spoofing hardware vendor/product IDs, so consoles that verify official controller IDs will reject the connection.
+* **Previously paired phone?** Hosts cache a device's Bluetooth profile when first paired. If your phone was already paired to your PC for file transfer or audio—or if Windows loops on pairing after sleep—remove ("Forget") the device on both sides and pair again while EasyPad is open and discoverable.
+* **No rumble feedback:** EasyPad provides local touch haptics on your phone, not host-sent force feedback.
+* **Unsupported ROMs:** A few Android ROMs remove the Bluetooth HID Device profile. EasyPad detects this and shows **Unsupported** instead of failing silently.
 
 ---
 
 ## Features
 
-### Controller
-- Multi-touch controller surface with independent, sticky finger tracking (a finger that drifts off a control stays bound to it until lifted)
-- **Fixed thumbsticks** and **dynamic (floating) thumbsticks** that spawn under your thumb, with a stationary anchor, a ~12% anti-drift deadzone and smooth rescaling
-- **8-way cross D-pad** and an optional **4-button D-pad** (opposing directions cancel cleanly)
-- **Digital triggers** and **progressive analog triggers** with edge-adaptive sliding and a live 3-digit value readout
-- Grouped button clusters with **zero dead spots**: thumb-roll across the face buttons without lifting
-- Full button set: A/B/X/Y (positional), L1/R1, L2/R2, L3/R3, Back, Start, Home/Guide, and Share
-- **Gyro aiming** (optional): rate-based, zero-drift, rotation-aware, added onto the stick of your choice with adjustable sensitivity and invert
-- **Local haptics**: on-device vibration on presses, D-pad changes, and menu confirmation, with strength presets (Light / Medium / Strong)
+### Controls & Feel
 
-### Layouts
-- Three built-in, read-only presets: **Xbox**, **PlayStation**, and **Nintendo**, each with its own geometry, labels, and vector logo/glyphs
-- Create blank layouts or duplicate any layout into an editable copy
-- Full on-device visual editor (see [Layout Editor](#layout-editor))
-- Themes, custom colors, glyph styles, and whole-pad opacity
-- JSON import/export for backup and sharing
+* **Sticky multi-touch tracking:** Fingers stay locked to their control even if your thumb drifts outside the visual boundary.
+* **Fixed or floating thumbsticks:** Choose anchored sticks or dynamic sticks that spawn wherever your thumb lands, with configurable response curves and inner/outer deadzones.
+* **Flexible D-pad & triggers:** Switch between an 8-way cross or 4-button D-pad, and between instant Hair-Trigger or progressive Analog Slide triggers with live readouts.
+* **Zero dead spots on face buttons:** Roll your thumb smoothly across A/B/X/Y without lifting.
+* **Full gamepad button set:** A/B/X/Y, L1/R1, L2/R2, L3/R3, Back/View, Start/Menu, Home/Guide, and Share.
+* **Built for actual play:** Edge-to-edge landscape mode with keep-awake, Android back-gesture edge exclusion on the sides, OLED Ghost Mode (opacity down to 15%), optional Accidental Exit Lock, and hold-to-open top pills (\~600 ms) so you never trigger a menu mid-match.
 
-### Connection & Reliability
-- One-tap status pill with clear states: Initializing, Permission Required, Bluetooth Off, Unsupported, Not Advertising, Ready to Pair, Connecting, Connected, Error
-- Actionable blockers: a single button resolves a missing permission or a disabled Bluetooth radio
-- Automatic re-initialization when Bluetooth turns back on
-- Bonded-host list for one-tap reconnect, plus a "make discoverable" shortcut
-- Runs as a `connectedDevice` foreground service so the connection survives brief app switches
-- **Safe teardown:** a neutral (all-released) report is sent on overlay open, focus loss, disconnect, quit, and swipe-from-Recents, so inputs never get stuck on the host
-- Built-in latency telemetry visible in **Menu → About**
+### Motion, Tuning & Haptics
 
-### Ergonomics
-- Edge-to-edge immersive landscape display with keep-awake
-- Back-gesture exclusion strips on the left and right edges so stick sweeps don't trigger Android's back gesture
-- Top-edge Connection and Menu pills require a **~600 ms hold** during play to avoid accidental taps; a dimmed scrim swallows touches while a panel is open
+* **Gyro Aiming:** Rate-based, zero-drift FPS aiming mapped to your chosen stick with adjustable sensitivity and axis inversion.
+* **Tilt Steering:** Steering-wheel tilt control using Android's Game Rotation sensor.
+* **Shake / Flick Action:** Trigger a mapped button pulse by flicking your phone.
+* **Volume Keys & Haptics:** Map hardware Volume buttons to gamepad actions, and customize adaptive local haptics (Off / Crisp Click / Heavy Thud + analog rim ticks).
+
+### Profiles & Visual Layout Editor
+
+* **Built-in presets:** Ready-to-play **Default (Neutral)**, **Xbox**, **PS5**, and **Nintendo** layouts.
+* **Visual Layout Editor:** Duplicate any preset or start blank—drag to move, pinch or use 8 resize handles, snap to a square grid, nudge by cell, group/ungroup clusters, add **Combo/Macro buttons**, **Hold-to-Turbo** buttons, or a **Touchpad / Swipe Gesture Zone**, and customize themes, colors, and glyphs.
+* **Profiles & Starter Templates:** Save complete setups (layout + motion + tuning + haptics) as Profiles, clone from Starter Templates, and back up or share via validated JSON import/export.
+
+### Reliable Connection
+
+* **Foreground service:** Keeps your controller connected during brief app switches.
+* **Zero stuck buttons:** Automatically flushes a neutral (all-released) state whenever you open a menu, lock your screen, switch apps, disconnect, or swipe the app away from Recents.
+
+<p align="center"> <img src="docs/screenshots/features.jpg" alt="EasyPad Features screen" width="49%" /> <img src="docs/screenshots/profiles.jpg" alt="EasyPad Profiles screen" width="49%" /> </p>
 
 ---
 
-## How It Works
+## Using EasyPad
+
+### Top-Edge Pills
+
+| Pill | Action |
+| --- | --- |
+| **Status** (dot + label) | Hold (\~600 ms) to open the **Connection** panel (Discoverable, Paired Hosts, How to Connect). |
+| **☰ Menu** | Hold (\~600 ms) to open the **Menu**. |
+
+Opening any panel immediately releases all held inputs on the host. Tap the pill again or tap the dimmed background to close.
+
+### Main Menu
+
+| Section | What's inside |
+| --- | --- |
+| **Profiles** | Switch saved profiles, save your current setup, load Starter Templates, or import/export JSON backups. |
+| **Layout** | Switch built-in presets, create/duplicate layouts, open the Layout Editor, or import layouts. |
+| **Features** | Tune **Motion** (Gyro, Tilt, Shake), **Buttons & Keys**, **Sticks & Triggers**, and **Display & Haptics**. |
+| **How to Connect** | Step-by-step pairing and setup guide for Android & PC hosts. |
+| **About** | App version, HID protocol summary, and live latency telemetry. |
+| **Quit** | Releases all inputs, disconnects, tears down the Bluetooth HID service, and exits cleanly. |
+
+---
+
+## Privacy
+
+EasyPad has **no accounts, no analytics, no ads, and no internet permission**. All profiles, custom layouts, and settings stay strictly on your device.
+
+---
+
+## For Developers
+
+* **Package:** `io.github.pilarpaladin.easypad`
+* **Min SDK:** 28 (Android 9) · **Target/Compile SDK:** 36
+* **Stack:** Kotlin, Jetpack Compose (Material 3), single-module app, R8-minified release builds
+
+<details> <summary><strong>Architecture, HID Descriptor & Low-Latency Pipeline</strong></summary>
+
+### Architecture
 
 EasyPad separates **what the pad is doing** from **how it is delivered**:
 
+```text
+ Touch / Sensors ──▶ TouchRouter ──▶ GamepadState ──▶ GamepadTransport ──▶ Bluetooth HID host
+     (input/)          (input/)        (model/)         (transport/)
 ```
- Touch / Gyro ──▶ TouchRouter ──▶ GamepadState ──▶ GamepadTransport ──▶ Bluetooth HID host
-   (input/)         (input/)        (model/)         (transport/)
-```
 
-- `GamepadState` is a transport-agnostic logical snapshot (sticks, triggers, hat, 16 buttons).
-- `GamepadTransport` is a small interface; `BluetoothHidService` is the Bluetooth Classic implementation.
+* `GamepadState` is a transport-agnostic logical snapshot (sticks, triggers, hat, 16 buttons).
+* `GamepadTransport` is a minimal interface implemented by `BluetoothHidService`.
 
-### HID report
+### HID Report Format
 
-EasyPad exposes a single **unnumbered 9-byte input report** (`reportId = 0`), deliberately without a Report ID item. Some Android hosts misalign numbered gamepad reports by one byte; an unnumbered descriptor avoids this.
+EasyPad exposes a single **unnumbered 9-byte input report** (`reportId = 0`), deliberately omitting a Report ID item because some Android hosts misalign numbered gamepad reports by one byte.
 
 | Byte(s) | Control | Usage | Range | Rest |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | 0–1 | Left stick X, Y | Generic Desktop `X`, `Y` | 0–255 | 128 |
 | 2–3 | Right stick X, Y | Generic Desktop `Z`, `Rz` | 0–255 | 128 |
 | 4–5 | Left / right trigger | Simulation `Brake`, `Accelerator` | 0–255 | 0 |
@@ -88,221 +138,83 @@ EasyPad exposes a single **unnumbered 9-byte input report** (`reportId = 0`), de
 | 6 (high nibble) | Padding | Constant | n/a | 0 |
 | 7–8 | 16 buttons | Button 1–16 | 0/1 | 0 |
 
-- SDP HID subclass is `0x08` (gamepad), not Android's unshifted `SUBCLASS2_GAMEPAD` constant.
-- `onGetReport` is implemented (Windows requests an input report during enumeration).
-- Button bits follow the Linux `hid-input` / Android gamepad ordering. Share uses the reserved Button 16 (bit 15).
-- When a trigger reaches a threshold (≥ 32/255), its digital L2/R2 button bit is also asserted, so button-only hosts still respond.
+* SDP HID subclass is `0x08` (gamepad), avoiding Android's unshifted `SUBCLASS2_GAMEPAD` constant.
+* `onGetReport` is implemented (required by Windows during enumeration).
+* Button bits follow Linux `hid-input` / Android gamepad ordering; Share maps to Button 16 (bit 15).
+* Trigger values ≥ 32/255 also assert digital L2/R2 bits so button-only hosts still respond.
 
-### Low-latency pipeline
+### Low-Latency Pipeline
 
-- `requestUnbufferedDispatch` on Android 11+ so touch events are not held until the next frame
-- Transport-before-UI ordering: logical state is handed to the send queue **before** the screen is redrawn
-- A dedicated `THREAD_PRIORITY_URGENT_DISPLAY` send thread, woken by a lock/condition signal (no polling timer, 0% CPU when idle)
-- **125 Hz** pacing for continuous analog movement; a **~1 ms** bypass for button, D-pad, and trigger-threshold edges
-- Byte-level de-duplication, plus a ~3 ms backoff (without losing the pending state) when `sendReport()` reports congestion
-- Allocation-free touch routing and drawing on the hot path
-- A fixed-size ring buffer records touch age, queue wait (digital vs analog), send duration, and dropped-report counts, with nearest-rank median / p95 / worst summaries logged every 10 s while connected
+* `requestUnbufferedDispatch` on Android 11+ so touch events aren't delayed until the next frame.
+* Transport-before-UI ordering: logical state is queued for Bluetooth send **before** Compose redraws.
+* Dedicated `THREAD_PRIORITY_URGENT_DISPLAY` send thread driven by a lock/condition signal (0% CPU when idle).
+* **125 Hz** pacing for continuous analog movement, with a **\~1 ms** bypass for digital button, D-pad, and trigger-threshold edges.
+* Byte-level deduplication and \~3 ms uninterruptible backoff on `sendReport() == false` without dropping pending state.
+* Allocation-free touch routing and drawing on the hot path, plus a fixed-size telemetry ring buffer (median / p95 / worst logged every 10 s while connected).
 
----
+</details>
 
-## Host Compatibility & Limitations
+<details> <summary><strong>Building From Source, Testing & Release Signing</strong></summary>
 
-EasyPad uses **Bluetooth Classic HID**, not BLE HID-over-GATT (stock Android does not let apps register the BLE HID service).
+### Prerequisites & Toolchain
 
-| Host | Notes |
-|---|---|
-| Windows | Appears as a generic HID / DirectInput gamepad. Works with Steam Input, emulators, and raw-HID games. XInput-only titles need a translation layer. |
-| Linux | Standard `hid-input` gamepad (`evtest`, `jstest`, Steam). |
-| Android / Android TV | Recognized as a gamepad; D-pad and face buttons navigate the UI. |
-| macOS | Generic HID gamepad. |
-
-**Known limitations**
-
-- Android does not let apps control the Bluetooth PnP/DeviceID record or Class of Device, so hosts that validate vendor/product IDs after pairing (for example, some game consoles) will reject the connection.
-- Some OEM ROMs ship without the Bluetooth HID Device profile. EasyPad detects this and reports **Unsupported** instead of failing silently.
-- Hosts cache a device's HID descriptor at pairing time. If you previously paired the phone as a non-HID device, remove the old pairing on the host and pair again while EasyPad is advertising.
-- Gyro aiming requires a hardware gyroscope; haptics requires a vibrator. Both degrade gracefully when absent.
-- There is no rumble/force-feedback return path from the host.
-
----
-
-## Getting Started
-
-### Requirements
-
-- An Android phone or tablet running **Android 9 (API 28) or newer** with Bluetooth Classic and the HID Device profile
-- A Bluetooth-capable host to pair with
-
-### Install
-
-1. Build the app (see [Building From Source](#building-from-source)) or install a signed release APK.
-2. Install it on your device (`adb install -r app-debug.apk`).
-3. Open EasyPad and grant the Bluetooth (and notification) permissions when prompted.
-
-### Pair and Play
-
-1. Open EasyPad. The status pill (top center) should read **Ready to Pair**.
-2. **Press and hold** the status pill for about 600 ms to open the Connection panel.
-3. Tap **Discoverable** so the phone is visible for a few minutes.
-4. On the host, open Bluetooth settings and pair with the new device (named after your phone).
-5. Once connected, the panel folds away and the pad is live.
-
-To reconnect later, hold the status pill and tap a host under **Paired Hosts**.
-
----
-
-## Using EasyPad
-
-### Top-edge pills
-
-| Pill | Purpose |
-|---|---|
-| **Status** (colored dot + label) | Connection state; hold to open the Connection panel |
-| **☰ Menu** | Hold to open the main menu |
-
-While a panel is open, a single tap on a pill or anywhere on the dimmed scrim closes it. Only one panel is open at a time, and Android Back steps out of sub-pages first.
-
-### Menu
-
-| Section | What it does |
-|---|---|
-| **Layout** | Switch presets, pick custom layouts, create / duplicate / edit / import layouts |
-| **Motion** | Enable gyro aiming, choose the target stick, set sensitivity (0.5×–3×), invert vertical |
-| **Haptics** | Master toggle, strength presets, optional analog rim/notch ticks, test pulse |
-| **About** | Version, protocol summary, live latency telemetry, and the project link |
-| **Quit** | Releases all inputs, disconnects, unregisters the HID service, removes the notification, and exits |
-
-Opening any panel immediately releases every held input on the host.
-
----
-
-## Layout Editor
-
-Built-in presets are read-only. To customize, choose **Menu → Layout → Duplicate** (or **New Blank**), which opens the editor on an editable copy.
-
-- **Move** a control by dragging; **pinch** to scale it
-- **Eight exterior resize handles** per control. The opposite edge stays anchored, resizing stops at the screen edge, and a minimum touch size is always preserved
-- **Square grid snap** (toggleable) derived from the screen layout unit so cells are square on any aspect ratio
-- **Nudge arrows** (◀ ▲ ▼ ▶) move the selection by one grid cell (or a fifth of a cell with snapping off)
-- **Add Control** / **Add Control Group**: pick an item and a live preview follows your finger until you release to place it
-- Place groups as a single **cluster** (moves/resizes as one, no dead spots) or as loose buttons; **Ungroup** a cluster in place at any time
-- Per-control toggles: **Digital / Analog** triggers, **Fixed / Dynamic** sticks (with adjustable dynamic throw radius)
-- **Appearance:** logo/glyph style (Xbox / PlayStation / Nintendo / plain text), seven preset themes, a custom HSV color picker for resting, pressed, and border colors, and six opacity steps from 100% down to a 25% floor
-- **Rename**, **Export JSON**, and **Delete** (with confirmation)
-- Unplaced standard buttons are listed as information only; incomplete or minimalist layouts are allowed
-
-Edits render instantly and are saved in the background. Imported files are validated; a corrupt layouts file is never overwritten.
-
----
-
-## Building From Source
-
-### Prerequisites
-
-- **JDK 17 or newer** (the project targets Java 17 bytecode; newer JDKs work)
-- **Android SDK** with Platform **36** and a matching Build-Tools release
-- A `local.properties` file pointing at your SDK (Android Studio creates this automatically):
-
-  ```properties
-  sdk.dir=/path/to/Android/Sdk
-  ```
-
-### Toolchain
-
-| Component | Version |
-|---|---|
-| Gradle (wrapper) | 8.11.1 |
-| Android Gradle Plugin | 8.10.1 |
-| Kotlin | 2.1.0 |
-| Compose BOM | 2025.10.00 |
-| kotlinx.serialization | 1.7.3 |
-| DataStore (Preferences) | 1.1.1 |
+* **JDK 17+** and **Android SDK Platform 36** (configure `sdk.dir` in `local.properties`)
+* Gradle 8.11.1 · AGP 8.10.1 · Kotlin 2.1.0 · Compose BOM 2025.10.00 · `kotlinx.serialization` 1.7.3 · DataStore 1.1.1
 
 ### Commands
 
 ```bash
-# Run unit tests and build a debug APK
+# Run JVM unit tests and build debug APK
 ./gradlew testDebugUnitTest assembleDebug
 
-# Also build the minified release APK (R8 + resource shrinking)
-./gradlew testDebugUnitTest assembleDebug assembleRelease
+# Full release verification (unit tests + release lint + R8-minified APK)
+./gradlew testDebugUnitTest lintRelease assembleRelease
 ```
 
-On Windows use `gradlew.bat`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+*(Use `gradlew.bat` on Windows.)*
 
----
+### Project Structure
 
-## Project Structure
-
-```
+```text
 app/src/main/java/io/github/pilarpaladin/easypad/
-├── model/       Pure Kotlin state & layout models (GamepadState, controls, presets, themes, settings)
-├── input/       Touch routing, cluster/D-pad resolution, dynamic sticks, progressive triggers, gyro
-├── transport/   GamepadTransport interface, HID descriptor/encoder, send thread,
-│                latency telemetry, Bluetooth HID foreground service
+├── model/       Pure Kotlin state, layouts, presets, profiles, themes, settings
+├── input/       Touch routing, cluster/D-pad resolution, dynamic sticks, triggers, motion sensors
+├── transport/   GamepadTransport, HID descriptor/encoder, send thread, telemetry, BluetoothHidService
 ├── haptics/     Local vibration engine
-├── storage/     Layout repository (JSON) and DataStore-backed preferences
-└── ui/          Activity, Compose chrome (pills, menus, panels), gamepad surface,
-    └── editor/  Layout editor overlay, editor geometry, theme/color picker
+├── storage/     JSON layout/profile persistence and DataStore preferences
+└── ui/          MainActivity, Compose overlays/menus, gamepad surface, How to Connect
+    └── editor/  Visual layout editor, geometry, theme & HSV color picker
 ```
 
-The transport boundary is intentional: UI and input code depend only on `GamepadTransport` and `GamepadState`, so the delivery mechanism can change without touching the controller UI.
+### Release Signing
 
----
+Release builds enable R8 code and resource shrinking with keep rules for serialized models and enums. To sign locally, create a git-ignored `keystore.properties` in the project root (or set `EASYPAD_KEYSTORE_FILE`, `EASYPAD_KEYSTORE_PASSWORD`, `EASYPAD_KEY_ALIAS`, `EASYPAD_KEY_PASSWORD`):
 
-## Testing
-
-Core logic is pure Kotlin and covered by fast JVM unit tests (no device or emulator needed):
-
-```bash
-./gradlew testDebugUnitTest
+```properties
+storeFile=easypad-release.jks
+storePassword=your-store-password
+keyAlias=easypad
+keyPassword=your-key-password
 ```
-
-Coverage includes: HID descriptor integrity (no Report ID, exact 72-bit report, Null State hat, trigger usages, 16 buttons), report encoding for every button and hat direction, send-thread pacing/de-duplication/backoff, telemetry ring buffer, multi-touch routing and chords, cluster and D-pad resolution, dynamic sticks, progressive triggers, gyro mapping across all four display rotations, editor geometry (grid, drag, resize, ungroup, nudge), and layout JSON persistence including corrupt-file handling.
-
-**Manual host testing** is recommended before relying on any release: pair with each target host and verify axes, triggers, hat, and every button; check that nothing sticks after opening a menu, pulling the notification shade, switching apps, locking the screen, or swiping the app away from Recents.
-
----
-
-## Release Builds & Signing
-
-Release builds enable R8 code shrinking and resource shrinking, with keep rules protecting serialized models and enums so saved layouts load correctly.
-
-To sign a release build:
-
-1. Copy `keystore.properties.sample` to `keystore.properties` (this file is git-ignored).
-2. Fill in your keystore path, passwords, and key alias.
-3. Run `./gradlew assembleRelease`.
 
 Never commit keystores, `keystore.properties`, or `local.properties`.
 
----
+</details>
 
-## Privacy & Permissions
+<details> <summary><strong>Permissions Breakdown</strong></summary>
 
-EasyPad has no accounts, no analytics, and no network access. Layouts and settings are stored only on your device.
+| Permission | Purpose |
+| --- | --- |
+| `BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE` | Register the HID profile, make the device discoverable, and connect to hosts (Android 12+). |
+| `BLUETOOTH`, `BLUETOOTH_ADMIN` | Legacy Bluetooth access on Android 9–11. |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Keep the HID connection alive during brief app switches. |
+| `POST_NOTIFICATIONS` | Display the ongoing active-controller notification (Android 13+). |
+| `VIBRATE` | Local on-device touch haptics. |
 
-| Permission | Why |
-|---|---|
-| `BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_SCAN` (`neverForLocation`) | Register as an HID device, make the phone discoverable, and connect to hosts. Declared so location is not required. |
-| `BLUETOOTH`, `BLUETOOTH_ADMIN` (Android ≤ 11) | Legacy Bluetooth access on older Android versions |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Keep the connection alive while the app is in the background |
-| `POST_NOTIFICATIONS` | Show the ongoing connection notification (Android 13+) |
-| `VIBRATE` | Local touch haptics |
-
----
-
-## Roadmap
-
-EasyPad currently focuses on doing one thing well: a Bluetooth Classic HID gamepad. Ideas under consideration include per-host layout recall, additional glyph/icon packs, and portrait or large-screen layout variants.
+</details>
 
 ---
 
 ## Contributing
 
-Issues and pull requests are welcome. Please:
-
-- Keep changes focused and include unit tests for logic changes
-- Run `./gradlew testDebugUnitTest assembleDebug` before submitting
-- Preserve the HID contract (unnumbered 9-byte report, `reportId = 0`, SDP subclass `0x08`, `onGetReport`) and the low-latency rules (no allocations on the touch/draw hot path, transport handoff before redraw)
-- Never commit keystores, `keystore.properties`, `local.properties`, or build artifacts
+Issues and pull requests are welcome. Please keep changes focused, include JVM unit tests for logic changes, run `./gradlew testDebugUnitTest lintDebug assembleDebug` before opening a PR, and preserve the unnumbered 9-byte HID contract (`reportId = 0`, SDP subclass `0x08`, `onGetReport`) and allocation-free hot path.
