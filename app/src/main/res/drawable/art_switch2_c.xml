@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Switch 2 rounded-square C-button -->
+    <path
+        android:fillColor="#1A1F28"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.2"
+        android:pathData="M22,12 L74,12 C80,12 84,16 84,22 L84,74 C84,80 80,84 74,84 L22,84 C16,84 12,80 12,74 L12,22 C12,16 16,12 22,12 Z" />
+    <path
+        android:fillColor="#252C38"
+        android:pathData="M25,18 L71,18 C75,18 78,21 78,25 L78,71 C78,75 75,78 71,78 L25,78 C21,78 18,75 18,71 L18,25 C18,21 21,18 25,18 Z" />
+    <!-- Crisp geometric 'C' glyph -->
+    <path
+        android:strokeColor="#F1F5F9"
+        android:strokeWidth="7.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M62,34 C56,28 43,27 36,34 C29,41 29,55 36,62 C43,69 56,68 62,62" />
+</vector>

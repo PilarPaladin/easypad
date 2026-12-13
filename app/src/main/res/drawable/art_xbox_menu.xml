@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Xbox Series Menu button: dark matte circle + three crisp rounded bars -->
+    <path
+        android:fillColor="#1A1E24"
+        android:strokeColor="#5A6470"
+        android:strokeWidth="3.2"
+        android:pathData="M48,6 A42,42 0 1,1 47.99,6 Z" />
+    <path
+        android:fillColor="#252B33"
+        android:pathData="M48,13 A35,35 0 1,1 47.99,13 Z" />
+    <path
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M29,34 L67,34 M29,48 L67,48 M29,62 L67,62" />
+</vector>

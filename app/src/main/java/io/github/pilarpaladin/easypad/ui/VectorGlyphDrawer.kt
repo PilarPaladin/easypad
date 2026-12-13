@@ -2,9 +2,11 @@ package io.github.pilarpaladin.easypad.ui
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import androidx.core.graphics.PathParser
 import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GlyphStyle
@@ -28,6 +30,13 @@ class VectorGlyphDrawer {
     }
     private val path = Path()
     private val rect = RectF()
+    private val brandMatrix = Matrix()
+    private val xboxBrandPath: Path by lazy {
+        PathParser.createPathFromPathData(XBOX_SIMPLE_ICON_PATH)
+    }
+    private val psBrandPath: Path by lazy {
+        PathParser.createPathFromPathData(PS_SIMPLE_ICON_PATH)
+    }
 
     fun drawButtonGlyph(
         canvas: Canvas,
@@ -51,7 +60,7 @@ class VectorGlyphDrawer {
             GamepadButton.GUIDE -> drawHomeEmblem(canvas, glyphStyle, cx, cy, radius, contentColor, accentColor, pressed)
             GamepadButton.BACK -> drawBackGlyph(canvas, glyphStyle, cx, cy, radius, contentColor)
             GamepadButton.START -> drawStartGlyph(canvas, glyphStyle, cx, cy, radius, contentColor)
-            GamepadButton.SHARE -> drawShareGlyph(canvas, cx, cy, radius, contentColor)
+            GamepadButton.SHARE -> drawShareGlyph(canvas, glyphStyle, cx, cy, radius, contentColor)
             GamepadButton.SOUTH, GamepadButton.EAST, GamepadButton.NORTH, GamepadButton.WEST -> {
                 if (glyphStyle == GlyphStyle.PLAYSTATION) {
                     drawPlayStationFaceGlyph(canvas, button, cx, cy, radius, contentColor)
@@ -129,45 +138,28 @@ class VectorGlyphDrawer {
     ) {
         when (style) {
             GlyphStyle.XBOX -> {
-                // Original Xbox-inspired glowing sphere + curved crossed X-arcs
-                val innerR = radius * 0.70f
-                val glowColor = if (pressed) contentColor else accentColor
-                strokePaint.color = glowColor
-                strokePaint.strokeWidth = (radius * 0.11f).coerceAtLeast(2.5f)
-                canvas.drawCircle(cx, cy, innerR, strokePaint)
-
-                // Top-left to bottom-right curved arc
+                // Authentic Xbox sphere mark (Simple Icons v11, CC0 1.0) scaled from 24x24 viewport
+                val scale = (radius * 1.32f) / 24f
+                fillPaint.color = if (pressed) contentColor else accentColor
+                brandMatrix.reset()
+                brandMatrix.setTranslate(-12f, -12f)
+                brandMatrix.postScale(scale, scale)
+                brandMatrix.postTranslate(cx, cy)
                 path.reset()
-                path.moveTo(cx - innerR * 0.56f, cy - innerR * 0.58f)
-                path.quadTo(cx, cy - innerR * 0.08f, cx + innerR * 0.58f, cy + innerR * 0.54f)
-                canvas.drawPath(path, strokePaint)
-
-                // Top-right to bottom-left curved arc
-                path.reset()
-                path.moveTo(cx + innerR * 0.56f, cy - innerR * 0.58f)
-                path.quadTo(cx, cy - innerR * 0.08f, cx - innerR * 0.58f, cy + innerR * 0.54f)
-                canvas.drawPath(path, strokePaint)
+                xboxBrandPath.transform(brandMatrix, path)
+                canvas.drawPath(path, fillPaint)
             }
             GlyphStyle.PLAYSTATION -> {
-                // Original PlayStation-inspired geometric emblem (vertical pillar + curved crest + perspective base)
-                val s = radius * 0.56f
-                strokePaint.color = contentColor
-                strokePaint.strokeWidth = (radius * 0.11f).coerceAtLeast(2.5f)
-
-                // Vertical spine + top loop
+                // Authentic PlayStation logo mark (Simple Icons, CC0 1.0) scaled from 24x24 viewport
+                val scale = (radius * 1.32f) / 24f
+                fillPaint.color = contentColor
+                brandMatrix.reset()
+                brandMatrix.setTranslate(-12f, -12f)
+                brandMatrix.postScale(scale, scale)
+                brandMatrix.postTranslate(cx, cy)
                 path.reset()
-                path.moveTo(cx - s * 0.10f, cy + s * 0.65f)
-                path.lineTo(cx - s * 0.10f, cy - s * 0.65f)
-                path.quadTo(cx + s * 0.58f, cy - s * 0.58f, cx + s * 0.42f, cy - s * 0.05f)
-                path.lineTo(cx - s * 0.10f, cy + s * 0.05f)
-                canvas.drawPath(path, strokePaint)
-
-                // Sweeping isometric base wave
-                path.reset()
-                path.moveTo(cx - s * 0.72f, cy + s * 0.48f)
-                path.quadTo(cx - s * 0.30f, cy + s * 0.22f, cx + s * 0.08f, cy + s * 0.44f)
-                path.quadTo(cx + s * 0.48f, cy + s * 0.66f, cx + s * 0.74f, cy + s * 0.34f)
-                canvas.drawPath(path, strokePaint)
+                psBrandPath.transform(brandMatrix, path)
+                canvas.drawPath(path, fillPaint)
             }
             GlyphStyle.NINTENDO -> {
                 // Original Nintendo-inspired clean house emblem
@@ -259,6 +251,7 @@ class VectorGlyphDrawer {
 
     private fun drawShareGlyph(
         canvas: Canvas,
+        style: GlyphStyle,
         cx: Float,
         cy: Float,
         radius: Float,
@@ -268,21 +261,33 @@ class VectorGlyphDrawer {
         strokePaint.color = color
         strokePaint.strokeWidth = (radius * 0.12f).coerceAtLeast(2f)
 
-        // Tray
-        path.reset()
-        path.moveTo(cx - s * 0.75f, cy + s * 0.18f)
-        path.lineTo(cx - s * 0.75f, cy + s * 0.68f)
-        path.lineTo(cx + s * 0.75f, cy + s * 0.68f)
-        path.lineTo(cx + s * 0.75f, cy + s * 0.18f)
-        canvas.drawPath(path, strokePaint)
+        when (style) {
+            GlyphStyle.NINTENDO -> {
+                // Switch Capture icon: rounded square frame + center shutter circle
+                rect.set(cx - s * 0.78f, cy - s * 0.78f, cx + s * 0.78f, cy + s * 0.78f)
+                canvas.drawRoundRect(rect, s * 0.24f, s * 0.24f, strokePaint)
+                fillPaint.color = color
+                canvas.drawCircle(cx, cy, s * 0.34f, fillPaint)
+            }
+            GlyphStyle.XBOX, GlyphStyle.PLAYSTATION -> {
+                // Tray
+                path.reset()
+                path.moveTo(cx - s * 0.75f, cy + s * 0.18f)
+                path.lineTo(cx - s * 0.75f, cy + s * 0.68f)
+                path.lineTo(cx + s * 0.75f, cy + s * 0.68f)
+                path.lineTo(cx + s * 0.75f, cy + s * 0.18f)
+                canvas.drawPath(path, strokePaint)
 
-        // Upward arrow
-        canvas.drawLine(cx, cy + s * 0.30f, cx, cy - s * 0.68f, strokePaint)
-        path.reset()
-        path.moveTo(cx - s * 0.42f, cy - s * 0.28f)
-        path.lineTo(cx, cy - s * 0.72f)
-        path.lineTo(cx + s * 0.42f, cy - s * 0.28f)
-        canvas.drawPath(path, strokePaint)
+                // Upward arrow
+                canvas.drawLine(cx, cy + s * 0.30f, cx, cy - s * 0.68f, strokePaint)
+                path.reset()
+                path.moveTo(cx - s * 0.42f, cy - s * 0.28f)
+                path.lineTo(cx, cy - s * 0.72f)
+                path.lineTo(cx + s * 0.42f, cy - s * 0.28f)
+                canvas.drawPath(path, strokePaint)
+            }
+            GlyphStyle.MINIMAL_TEXT -> Unit
+        }
     }
 
     private fun drawPlayStationFaceGlyph(
@@ -323,6 +328,14 @@ class VectorGlyphDrawer {
 
     companion object {
         const val WCAG_CONTRAST_LUMINANCE_THRESHOLD = 0.18
+
+        // Simple Icons v11 Xbox sphere mark (24x24 viewport, CC0 1.0 Universal)
+        private const val XBOX_SIMPLE_ICON_PATH =
+            "M4.102 21.033C6.211 22.881 8.977 24 12 24c3.026 0 5.789-1.119 7.902-2.967 1.877-1.912-4.316-8.709-7.902-11.417-3.582 2.708-9.779 9.505-7.898 11.417zm11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912C23.002 17.48 24 14.861 24 12.004c0-3.34-1.365-6.362-3.57-8.536 0 0-.027-.022-.082-.042-.063-.022-.152-.045-.281-.045-.592 0-1.985.434-4.805 3.246zM3.654 3.426c-.057.02-.082.041-.086.042C1.365 5.642 0 8.664 0 12.004c0 2.854.998 5.473 2.661 7.533-1.401-2.605 3.579-9.951 6.08-12.91-2.82-2.813-4.216-3.245-4.806-3.245-.131 0-.223.021-.281.046v-.002zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.646 9.659 0 11.984 0H12c2.334 0 4.605.646 6.766 2.085-.068-.046-.615-.372-1.52-.339C14.946 1.828 12 3.545 12 3.545v.006z"
+
+        // Simple Icons PlayStation logo mark (24x24 viewport, CC0 1.0 Universal)
+        private const val PS_SIMPLE_ICON_PATH =
+            "M8.984 2.596v17.547l3.915 1.261V6.688c0-.69.304-1.151.794-.991.636.18.76.814.76 1.505v5.875c2.441 1.193 4.362-.002 4.362-3.152 0-3.237-1.126-4.675-4.438-5.827-1.307-.448-3.728-1.186-5.39-1.502zm4.656 16.241l6.296-2.275c.715-.258.826-.625.246-.818-.586-.192-1.637-.139-2.357.123l-4.205 1.5V14.98l.24-.085s1.201-.42 2.913-.615c1.696-.18 3.785.03 5.437.661 1.848.601 2.04 1.472 1.576 2.072-.465.6-1.622 1.036-1.622 1.036l-8.544 3.107V18.86zM1.807 18.6c-1.9-.545-2.214-1.668-1.352-2.32.801-.586 2.16-1.052 2.16-1.052l5.615-2.013v2.313L4.205 17c-.705.271-.825.632-.239.826.586.195 1.637.15 2.343-.12L8.247 17v2.074c-.12.03-.256.044-.39.073-1.939.331-3.996.196-6.038-.479z"
 
         /**
          * Pure WCAG 2.1 relative luminance for 8-bit sRGB channels (JVM-testable without android.graphics.Color).

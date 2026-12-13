@@ -4,23 +4,23 @@
     android:height="96dp"
     android:viewportWidth="96"
     android:viewportHeight="96">
-    <!-- DualSense sleek dark circular crest -->
+    <!-- DualSense matte dark circular crest -->
     <path
-        android:fillColor="#171B26"
+        android:fillColor="#161A24"
         android:strokeColor="#5A6C8F"
         android:strokeWidth="3"
         android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
     <path
-        android:fillColor="#1F2636"
+        android:fillColor="#1F2534"
         android:pathData="M48,11 A37,37 0 1,1 47.99,11 Z" />
-    <!-- Crisp PlayStation-inspired geometric emblem (vertical pillar + arched P-crest + sweeping perspective S-ribbon) -->
-    <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M43,23 L52,25 C64,28 69,36 67,46 C65,55 58,58 51,56 L51,48 C55,49 58,47 59,43 C60,38 57,34 51,33 L51,73 L43,75 Z" />
-    <path
-        android:fillColor="#60A5FA"
-        android:pathData="M18,62 C25,57 34,55 41,57 L41,63 C35,61 29,62 25,65 C29,67 36,68 41,66 L41,72 C31,74 20,71 18,65 Z" />
-    <path
-        android:fillColor="#60A5FA"
-        android:pathData="M53,61 C61,58 72,58 78,63 C81,66 78,72 68,73 C62,74 56,73 53,71 L53,66 C58,68 65,68 69,66 C71,65 70,63 66,63 C62,62 57,64 53,66 Z" />
+    <!-- Authentic PlayStation logo mark (Simple Icons, CC0 1.0) -->
+    <group
+        android:translateX="17"
+        android:translateY="19"
+        android:scaleX="2.5833"
+        android:scaleY="2.5833">
+        <path
+            android:fillColor="#F1F5F9"
+            android:pathData="M8.984 2.596v17.547l3.915 1.261V6.688c0-.69.304-1.151.794-.991.636.18.76.814.76 1.505v5.875c2.441 1.193 4.362-.002 4.362-3.152 0-3.237-1.126-4.675-4.438-5.827-1.307-.448-3.728-1.186-5.39-1.502zm4.656 16.241l6.296-2.275c.715-.258.826-.625.246-.818-.586-.192-1.637-.139-2.357.123l-4.205 1.5V14.98l.24-.085s1.201-.42 2.913-.615c1.696-.18 3.785.03 5.437.661 1.848.601 2.04 1.472 1.576 2.072-.465.6-1.622 1.036-1.622 1.036l-8.544 3.107V18.86zM1.807 18.6c-1.9-.545-2.214-1.668-1.352-2.32.801-.586 2.16-1.052 2.16-1.052l5.615-2.013v2.313L4.205 17c-.705.271-.825.632-.239.826.586.195 1.637.15 2.343-.12L8.247 17v2.074c-.12.03-.256.044-.39.073-1.939.331-3.996.196-6.038-.479z" />
+    </group>
 </vector>

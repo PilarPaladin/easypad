@@ -64,6 +64,7 @@ class ArtAssetCache(private val context: Context) {
                     GamepadButton.NORTH,
                     GamepadButton.WEST,
                     GamepadButton.GUIDE,
+                    GamepadButton.BACK,
                     GamepadButton.START,
                     GamepadButton.SHARE
                 )
@@ -77,37 +78,45 @@ class ArtAssetCache(private val context: Context) {
                     ConsoleArtPack.PLAYSTATION -> ButtonArtSpec(R.drawable.art_ps_guide, includesGlyph = true)
                     ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_steam_guide, includesGlyph = true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_wiiu_home, includesGlyph = true)
-                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_face_cap_matte, includesGlyph = false)
-                    ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_start, includesGlyph = true)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_switch_home, includesGlyph = true)
+                    ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_guide, includesGlyph = true)
                     ConsoleArtPack.NONE -> null
                 }
                 GamepadButton.SOUTH -> when (pack) {
-                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_a, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_a, true) else ButtonArtSpec(R.drawable.art_nintendo_a, true)
                     ConsoleArtPack.PLAYSTATION -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_ps_cross, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_nintendo_b, true)
+                    ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_nintendo_a, true)
                     ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_a, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
-                    else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.NONE -> null
                 }
                 GamepadButton.EAST -> when (pack) {
-                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_b, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_b, true) else ButtonArtSpec(R.drawable.art_nintendo_b, true)
                     ConsoleArtPack.PLAYSTATION -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_ps_circle, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_nintendo_a, true)
+                    ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_nintendo_b, true)
                     ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_b, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
-                    else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.NONE -> null
                 }
-                GamepadButton.NORTH -> when (pack) { // BTN_X (Bit 3, physical left: Xbox X / PS Square / GC X)
-                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_x, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                GamepadButton.NORTH -> when (pack) { // BTN_X (Bit 3, physical left: Xbox X / PS Square / Nintendo Y / GC X)
+                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_x, true) else ButtonArtSpec(R.drawable.art_nintendo_x, true)
                     ConsoleArtPack.PLAYSTATION -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_ps_square, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_nintendo_y, true)
+                    ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_nintendo_x, true)
                     ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_x, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
-                    else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.NONE -> null
                 }
-                GamepadButton.WEST -> when (pack) { // BTN_Y (Bit 4, physical top: Xbox Y / PS Triangle / GC Y)
-                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_y, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                GamepadButton.WEST -> when (pack) { // BTN_Y (Bit 4, physical top: Xbox Y / PS Triangle / Nintendo X / GC Y)
+                    ConsoleArtPack.XBOX -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_xbox_y, true) else ButtonArtSpec(R.drawable.art_nintendo_y, true)
                     ConsoleArtPack.PLAYSTATION -> if (useIconicFaceColors) ButtonArtSpec(R.drawable.art_ps_triangle, true) else ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_nintendo_x, true)
+                    ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_nintendo_y, true)
                     ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_y, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
-                    else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
+                    ConsoleArtPack.NONE -> null
                 }
                 GamepadButton.L1 -> when (pack) {
                     ConsoleArtPack.XBOX -> ButtonArtSpec(R.drawable.art_xbox_lb, false)
@@ -124,18 +133,27 @@ class ArtAssetCache(private val context: Context) {
                 GamepadButton.L2 -> ButtonArtSpec(resolveTriggerArtRes(pack, TriggerSide.LEFT), false)
                 GamepadButton.R2 -> ButtonArtSpec(resolveTriggerArtRes(pack, TriggerSide.RIGHT), false)
                 GamepadButton.L3, GamepadButton.R3 -> ButtonArtSpec(R.drawable.art_l3_r3_cap, false)
-                GamepadButton.SHARE -> when (pack) {
-                    ConsoleArtPack.SWITCH -> ButtonArtSpec(R.drawable.art_switch_capture, true)
-                    ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_switch_capture, false)
+                GamepadButton.BACK -> when (pack) {
+                    ConsoleArtPack.XBOX, ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_xbox_view, true)
+                    ConsoleArtPack.PLAYSTATION -> ButtonArtSpec(R.drawable.art_ps_create, true)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_switch_minus, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
                     else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
                 }
                 GamepadButton.START -> when (pack) {
+                    ConsoleArtPack.XBOX, ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_xbox_menu, true)
+                    ConsoleArtPack.PLAYSTATION -> ButtonArtSpec(R.drawable.art_ps_options, true)
+                    ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_switch_plus, true)
                     ConsoleArtPack.GAMECUBE -> ButtonArtSpec(R.drawable.art_gc_start, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
                     else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
                 }
-                GamepadButton.BACK -> when (pack) {
+                GamepadButton.SHARE -> when (pack) {
+                    ConsoleArtPack.XBOX -> ButtonArtSpec(R.drawable.art_xbox_share, true)
+                    ConsoleArtPack.PLAYSTATION -> ButtonArtSpec(R.drawable.art_ps_share, true)
+                    ConsoleArtPack.SWITCH -> ButtonArtSpec(R.drawable.art_switch_capture, true)
+                    ConsoleArtPack.SWITCH_2 -> ButtonArtSpec(R.drawable.art_switch2_c, true)
+                    ConsoleArtPack.STEAM_DECK -> ButtonArtSpec(R.drawable.art_steam_dots, true)
                     ConsoleArtPack.WII_U -> ButtonArtSpec(R.drawable.art_face_cap_gloss, false)
                     else -> ButtonArtSpec(R.drawable.art_face_cap_matte, false)
                 }
@@ -198,6 +216,7 @@ class ArtAssetCache(private val context: Context) {
             GamepadButton.NORTH -> label in setOf("X", "Y", "□")
             GamepadButton.WEST -> label in setOf("Y", "X", "△")
             GamepadButton.GUIDE -> label in setOf("Home", "PS", "Steam", "Guide")
+            GamepadButton.BACK -> label in setOf("Back", "View", "Create", "−", "-")
             GamepadButton.START -> label in setOf("Start", "Menu", "Options", "+")
             GamepadButton.SHARE -> label in setOf("Share", "Cap", "C", "•••")
             else -> true

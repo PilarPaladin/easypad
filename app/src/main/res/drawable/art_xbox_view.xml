@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Xbox Series View button: dark matte circle + overlapping offset window rectangles -->
+    <path
+        android:fillColor="#1A1E24"
+        android:strokeColor="#5A6470"
+        android:strokeWidth="3.2"
+        android:pathData="M48,6 A42,42 0 1,1 47.99,6 Z" />
+    <path
+        android:fillColor="#252B33"
+        android:pathData="M48,13 A35,35 0 1,1 47.99,13 Z" />
+    <!-- Back window (top-left, open bottom-right corner) -->
+    <path
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M36,56 L29,56 L29,31 L55,31 L55,38" />
+    <!-- Front window (bottom-right) -->
+    <path
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="4.4"
+        android:strokeLineJoin="round"
+        android:fillColor="#252B33"
+        android:pathData="M41,41 L67,41 L67,65 L41,65 Z" />
+</vector>

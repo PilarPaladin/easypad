@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="96dp"
+    android:viewportWidth="64"
+    android:viewportHeight="96">
+    <!-- DualSense vertical Create pill + 3 radiating starburst lines above -->
+    <path
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M32,8 L32,20 M16,13 L23,22 M48,13 L41,22" />
+    <path
+        android:fillColor="#202636"
+        android:strokeColor="#64789E"
+        android:strokeWidth="3"
+        android:pathData="M32,28 C42,28 48,34 48,44 L48,74 C48,84 42,90 32,90 C22,90 16,84 16,74 L16,44 C16,34 22,28 32,28 Z" />
+    <path
+        android:strokeColor="#3AFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M23,44 L23,72" />
+</vector>

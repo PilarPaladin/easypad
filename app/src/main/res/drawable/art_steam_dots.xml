@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Steam Deck Quick Access (•••) button -->
+    <path
+        android:fillColor="#161A20"
+        android:strokeColor="#64748B"
+        android:strokeWidth="3.2"
+        android:pathData="M48,6 A42,42 0 1,1 47.99,6 Z" />
+    <path
+        android:fillColor="#222832"
+        android:pathData="M48,13 A35,35 0 1,1 47.99,13 Z" />
+    <path android:fillColor="#E2E8F0" android:pathData="M30,42 A6,6 0 1,1 29.99,42 Z" />
+    <path android:fillColor="#E2E8F0" android:pathData="M48,42 A6,6 0 1,1 47.99,42 Z" />
+    <path android:fillColor="#E2E8F0" android:pathData="M66,42 A6,6 0 1,1 65.99,42 Z" />
+</vector>

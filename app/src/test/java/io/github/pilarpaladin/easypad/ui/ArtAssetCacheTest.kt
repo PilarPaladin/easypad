@@ -60,8 +60,27 @@ class ArtAssetCacheTest {
         assertEquals(R.drawable.art_ps_triangle, ArtAssetCache.resolveButtonArt(ConsoleArtPack.PLAYSTATION, GamepadButton.WEST, true)?.resId)
         assertEquals(R.drawable.art_ps_guide, ArtAssetCache.resolveButtonArt(ConsoleArtPack.PLAYSTATION, GamepadButton.GUIDE, true)?.resId)
 
-        // Disabling iconic face colors falls back to neutral matte cap for custom tinting
-        assertEquals(R.drawable.art_face_cap_matte, ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, false)?.resId)
+        // Disabling iconic face colors falls back to neutral lettering cap for Xbox
+        assertEquals(R.drawable.art_nintendo_a, ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, false)?.resId)
+        assertEquals(R.drawable.art_xbox_view, ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.BACK, true)?.resId)
+        assertEquals(R.drawable.art_xbox_menu, ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.START, true)?.resId)
+        assertEquals(R.drawable.art_xbox_share, ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SHARE, true)?.resId)
+
+        // PlayStation authentic Create / Options / Share
+        assertEquals(R.drawable.art_ps_create, ArtAssetCache.resolveButtonArt(ConsoleArtPack.PLAYSTATION, GamepadButton.BACK, true)?.resId)
+        assertEquals(R.drawable.art_ps_options, ArtAssetCache.resolveButtonArt(ConsoleArtPack.PLAYSTATION, GamepadButton.START, true)?.resId)
+        assertEquals(R.drawable.art_ps_share, ArtAssetCache.resolveButtonArt(ConsoleArtPack.PLAYSTATION, GamepadButton.SHARE, true)?.resId)
+
+        // Nintendo Switch Pro & Switch 2 face order (X top WEST, Y left NORTH, A right EAST, B bottom SOUTH) + system icons
+        assertEquals(R.drawable.art_nintendo_x, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.WEST, false)?.resId)
+        assertEquals(R.drawable.art_nintendo_y, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.NORTH, false)?.resId)
+        assertEquals(R.drawable.art_nintendo_a, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.EAST, false)?.resId)
+        assertEquals(R.drawable.art_nintendo_b, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.SOUTH, false)?.resId)
+        assertEquals(R.drawable.art_switch_home, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.GUIDE, false)?.resId)
+        assertEquals(R.drawable.art_switch_minus, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.BACK, false)?.resId)
+        assertEquals(R.drawable.art_switch_plus, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.START, false)?.resId)
+        assertEquals(R.drawable.art_switch_capture, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH, GamepadButton.SHARE, false)?.resId)
+        assertEquals(R.drawable.art_switch2_c, ArtAssetCache.resolveButtonArt(ConsoleArtPack.SWITCH_2, GamepadButton.SHARE, false)?.resId)
 
         // Switch 2 has distinct ZL/ZR triggers from Switch 1
         assertNotEquals(
