@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Sculpted circular thumbstick gate well -->
+    <path
+        android:fillColor="#14171E"
+        android:strokeColor="#566070"
+        android:strokeWidth="3"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#1D212B"
+        android:strokeColor="#313846"
+        android:strokeWidth="2"
+        android:pathData="M48,13 A35,35 0 1,1 47.99,13 Z" />
+    <!-- Subtle directional cardinal ticks -->
+    <path
+        android:strokeColor="#475569"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M48,8 L48,13 M48,83 L48,88 M8,48 L13,48 M83,48 L88,48" />
+</vector>

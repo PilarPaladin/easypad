@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="#161A1E"
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="4"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#21272E"
+        android:pathData="M48,12 A36,36 0 1,1 47.99,12 Z" />
+    <path
+        android:fillColor="#24FFFFFF"
+        android:pathData="M26,24 C34,15 62,15 70,24 C60,20 36,20 26,24 Z" />
+    <!-- Iconic vibrant Blue 'X' -->
+    <path
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="7.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M32,28 L64,68 M64,28 L32,68" />
+</vector>

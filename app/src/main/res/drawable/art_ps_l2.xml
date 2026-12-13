@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="80dp"
+    android:viewportWidth="144"
+    android:viewportHeight="80">
+    <!-- DualSense adaptive curved L2 trigger paddle -->
+    <path
+        android:fillColor="#1A1F2C"
+        android:strokeColor="#64789E"
+        android:strokeWidth="3"
+        android:pathData="M14,26 C18,10 42,8 76,8 L122,8 C130,8 134,15 132,26 L124,62 C121,69 114,72 104,72 L28,72 C18,72 11,64 12,50 Z" />
+    <path
+        android:fillColor="#1F283A"
+        android:pathData="M24,18 L120,18 L114,56 C112,62 108,64 100,64 L32,64 C24,64 20,58 20,50 Z" />
+</vector>

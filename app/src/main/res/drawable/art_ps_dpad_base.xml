@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Subtle circular recess well -->
+    <path
+        android:fillColor="#141821"
+        android:strokeColor="#3A455C"
+        android:strokeWidth="2"
+        android:pathData="M48,6 A42,42 0 1,1 47.99,6 Z" />
+    <!-- Iconic PlayStation 4 separate inward-pointed petals -->
+    <!-- Up petal -->
+    <path
+        android:fillColor="#272E3E"
+        android:strokeColor="#64748B"
+        android:strokeWidth="2.2"
+        android:pathData="M37,11 L59,11 C61,11 62,13 62,16 L62,33 L48,44 L34,33 L34,16 C34,13 35,11 37,11 Z" />
+    <!-- Down petal -->
+    <path
+        android:fillColor="#272E3E"
+        android:strokeColor="#64748B"
+        android:strokeWidth="2.2"
+        android:pathData="M37,85 L59,85 C61,85 62,83 62,80 L62,63 L48,52 L34,63 L34,80 C34,83 35,85 37,85 Z" />
+    <!-- Left petal -->
+    <path
+        android:fillColor="#272E3E"
+        android:strokeColor="#64748B"
+        android:strokeWidth="2.2"
+        android:pathData="M11,37 L11,59 C11,61 13,62 16,62 L33,62 L44,48 L33,34 L16,34 C13,34 11,35 11,37 Z" />
+    <!-- Right petal -->
+    <path
+        android:fillColor="#272E3E"
+        android:strokeColor="#64748B"
+        android:strokeWidth="2.2"
+        android:pathData="M85,37 L85,59 C85,61 83,62 80,62 L63,62 L52,48 L63,34 L80,34 C83,34 85,35 85,37 Z" />
+    <!-- Subtle directional arrows -->
+    <path android:fillColor="#94A3B8" android:pathData="M48,18 L53,26 L43,26 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M48,78 L53,70 L43,70 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M18,48 L26,43 L26,53 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M78,48 L70,43 L70,53 Z" />
+</vector>

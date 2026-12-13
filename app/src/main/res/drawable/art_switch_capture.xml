@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Switch rounded-square Capture button -->
+    <path
+        android:fillColor="#1D2129"
+        android:strokeColor="#646E80"
+        android:strokeWidth="3.2"
+        android:pathData="M22,12 L74,12 C80,12 84,16 84,22 L84,74 C84,80 80,84 74,84 L22,84 C16,84 12,80 12,74 L12,22 C12,16 16,12 22,12 Z" />
+    <path
+        android:fillColor="#12151B"
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="3"
+        android:pathData="M48,29 A19,19 0 1,1 47.99,29 Z" />
+</vector>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="76dp"
+    android:viewportWidth="144"
+    android:viewportHeight="76">
+    <!-- Switch Pro / Wii U / Steam Deck contoured matte shoulder -->
+    <path
+        android:fillColor="#24272E"
+        android:strokeColor="#646B78"
+        android:strokeWidth="3"
+        android:pathData="M14,22 C16,12 30,8 52,8 L120,8 C130,8 134,14 134,24 L134,54 C134,62 128,68 118,68 L26,68 C16,68 10,60 11,48 Z" />
+    <path
+        android:strokeColor="#3AFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M26,15 L122,15" />
+</vector>

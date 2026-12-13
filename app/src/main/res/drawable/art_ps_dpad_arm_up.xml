@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Illuminated North petal (rotated 0/90/180/270 deg on Canvas) -->
+    <path
+        android:fillColor="#2E6DB4"
+        android:strokeColor="#93C5FD"
+        android:strokeWidth="2.2"
+        android:pathData="M37,11 L59,11 C61,11 62,13 62,16 L62,33 L48,44 L34,33 L34,16 C34,13 35,11 37,11 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,18 L53,26 L43,26 Z" />
+</vector>

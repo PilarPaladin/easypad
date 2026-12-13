@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Iconic GameCube large emerald-teal 'A' button -->
+    <path
+        android:fillColor="#009E73"
+        android:strokeColor="#6EE7B7"
+        android:strokeWidth="3.5"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#00B887"
+        android:pathData="M48,11 A37,37 0 1,1 47.99,11 Z" />
+    <path
+        android:fillColor="#38FFFFFF"
+        android:pathData="M24,25 C34,14 62,14 72,25 C60,20 36,20 24,25 Z" />
+    <path
+        android:strokeColor="#052E24"
+        android:strokeWidth="7.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M31,68 L48,26 L65,68 M37,55 L59,55" />
+</vector>

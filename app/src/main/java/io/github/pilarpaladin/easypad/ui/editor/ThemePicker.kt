@@ -35,9 +35,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.model.ConsoleArtPack
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GlyphStyle
 import io.github.pilarpaladin.easypad.model.LayoutTheme
+import io.github.pilarpaladin.easypad.model.RenderMode
+import io.github.pilarpaladin.easypad.ui.SettingToggleRow
 
 enum class ColorSlot(val label: String) { REST("Resting"), PRESSED("Pressed"), STROKE("Border") }
 
@@ -69,10 +72,121 @@ fun AppearanceEditorPage(
             ColorSlot.PRESSED -> layout.theme.copy(pressedFillArgb = argb)
             ColorSlot.STROKE -> layout.theme.copy(strokeArgb = argb)
         }
-        onLayoutUpdated(layout.copy(theme = newTheme))
+        onLayoutUpdated(layout.copy(theme = newTheme, savedCustomTheme = newTheme))
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Hybrid Styling: Authentic Console Art vs Themed Shapes/Glyphs (remembers last custom colors)
+        Text("Visual Mode", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            val modes = listOf(
+                RenderMode.CONSOLE_ART to "Console Art",
+                RenderMode.THEMED_SHAPES to "Themed Shapes"
+            )
+            modes.forEach { (mode, label) ->
+                val selected = layout.renderMode == mode
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) Color(0xFF2D3548) else Color(0xFF23262F))
+                        .clickable {
+                            if (mode == RenderMode.CONSOLE_ART && layout.renderMode != RenderMode.CONSOLE_ART) {
+                                // Remember custom colors before entering Console Art mode
+                                val targetPack = if (layout.effectiveArtPack() == ConsoleArtPack.NONE) {
+                                    ConsoleArtPack.XBOX
+                                } else {
+                                    layout.effectiveArtPack()
+                                }
+                                onLayoutUpdated(
+                                    layout.copy(
+                                        renderMode = RenderMode.CONSOLE_ART,
+                                        artPack = targetPack,
+                                        savedCustomTheme = layout.savedCustomTheme ?: layout.theme
+                                    )
+                                )
+                            } else if (mode == RenderMode.THEMED_SHAPES && layout.renderMode != RenderMode.THEMED_SHAPES) {
+                                // Restore last remembered custom colors when returning to Themed Shapes
+                                val restored = layout.savedCustomTheme ?: layout.theme
+                                onLayoutUpdated(
+                                    layout.copy(
+                                        renderMode = RenderMode.THEMED_SHAPES,
+                                        theme = restored
+                                    )
+                                )
+                            }
+                        }
+                        .padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color(0xFF8AB4F8) else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        // Console Art Pack selector when in Console Art mode
+        if (layout.renderMode == RenderMode.CONSOLE_ART) {
+            Text("Console Art Pack", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            val packRows = listOf(
+                listOf(
+                    ConsoleArtPack.XBOX to "Xbox",
+                    ConsoleArtPack.PLAYSTATION to "PS5",
+                    ConsoleArtPack.SWITCH to "Switch",
+                    ConsoleArtPack.SWITCH_2 to "Switch 2"
+                ),
+                listOf(
+                    ConsoleArtPack.STEAM_DECK to "Deck",
+                    ConsoleArtPack.WII_U to "Wii U",
+                    ConsoleArtPack.GAMECUBE to "GC"
+                )
+            )
+            packRows.forEach { rowItems ->
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                    rowItems.forEach { (pack, label) ->
+                        val selected = layout.effectiveArtPack() == pack
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) Color(0xFF2D3548) else Color(0xFF23262F))
+                                .clickable {
+                                    val matchingGlyph = when (pack) {
+                                        ConsoleArtPack.XBOX, ConsoleArtPack.STEAM_DECK -> GlyphStyle.XBOX
+                                        ConsoleArtPack.PLAYSTATION -> GlyphStyle.PLAYSTATION
+                                        ConsoleArtPack.SWITCH, ConsoleArtPack.SWITCH_2,
+                                        ConsoleArtPack.WII_U, ConsoleArtPack.GAMECUBE -> GlyphStyle.NINTENDO
+                                        ConsoleArtPack.NONE -> GlyphStyle.MINIMAL_TEXT
+                                    }
+                                    onLayoutUpdated(layout.copy(artPack = pack, glyphStyle = matchingGlyph))
+                                }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color(0xFF8AB4F8) else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingToggleRow(
+            title = "Iconic Face Colors",
+            subtitle = "Keep Xbox/PS button accents across themes",
+            checked = layout.useIconicFaceColors,
+            enabled = true,
+            onCheckedChange = { onLayoutUpdated(layout.copy(useIconicFaceColors = it)) }
+        )
+
         // Glyph style selector
         Text("Logo & Glyph Style", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {

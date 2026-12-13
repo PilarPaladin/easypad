@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Glossy piano-black button dome (Wii U Pro style) -->
+    <path
+        android:fillColor="#101318"
+        android:strokeColor="#64748B"
+        android:strokeWidth="3.2"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#1B2029"
+        android:pathData="M48,11 A37,37 0 1,1 47.99,11 Z" />
+    <path
+        android:fillColor="#38FFFFFF"
+        android:pathData="M23,26 C33,13 63,13 73,26 C60,19 36,19 23,26 Z" />
+</vector>

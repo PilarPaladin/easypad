@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="80dp"
+    android:viewportWidth="144"
+    android:viewportHeight="80">
+    <!-- Deep tapered right trigger (RT) -->
+    <path
+        android:fillColor="#1C2026"
+        android:strokeColor="#5C6874"
+        android:strokeWidth="3"
+        android:pathData="M132,30 C128,12 102,8 66,8 L20,8 C12,8 8,14 10,24 L18,60 C21,69 28,72 38,72 L114,72 C126,72 135,62 134,48 Z" />
+    <path
+        android:strokeColor="#3A434D"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M26,18 L116,18 M24,25 L120,25" />
+</vector>

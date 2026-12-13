@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- DualSense sleek dark circular crest -->
+    <path
+        android:fillColor="#171B26"
+        android:strokeColor="#5A6C8F"
+        android:strokeWidth="3"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#1F2636"
+        android:pathData="M48,11 A37,37 0 1,1 47.99,11 Z" />
+    <!-- Crisp PlayStation-inspired geometric emblem (vertical pillar + arched P-crest + sweeping perspective S-ribbon) -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M43,23 L52,25 C64,28 69,36 67,46 C65,55 58,58 51,56 L51,48 C55,49 58,47 59,43 C60,38 57,34 51,33 L51,73 L43,75 Z" />
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M18,62 C25,57 34,55 41,57 L41,63 C35,61 29,62 25,65 C29,67 36,68 41,66 L41,72 C31,74 20,71 18,65 Z" />
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M53,61 C61,58 72,58 78,63 C81,66 78,72 68,73 C62,74 56,73 53,71 L53,66 C58,68 65,68 69,66 C71,65 70,63 66,63 C62,62 57,64 53,66 Z" />
+</vector>

@@ -27,6 +27,21 @@ enum class DpadArm { UP, DOWN, LEFT, RIGHT }
 enum class GlyphStyle { XBOX, PLAYSTATION, NINTENDO, MINIMAL_TEXT }
 
 @Serializable
+enum class RenderMode { CONSOLE_ART, THEMED_SHAPES }
+
+@Serializable
+enum class ConsoleArtPack {
+    NONE,
+    XBOX,
+    PLAYSTATION,
+    SWITCH,
+    SWITCH_2,
+    STEAM_DECK,
+    WII_U,
+    GAMECUBE
+}
+
+@Serializable
 data class LayoutTheme(
     val restFillArgb: Int = 0xFF2A2C34.toInt(),
     val pressedFillArgb: Int = 0xFF4285F4.toInt(),
@@ -209,9 +224,23 @@ data class GamepadLayout(
     val controls: List<ControlElement>,
     val glyphStyle: GlyphStyle = GlyphStyle.XBOX,
     val theme: LayoutTheme = LayoutTheme.DEFAULT,
-    val opacity: Float = 1.0f
+    val opacity: Float = 1.0f,
+    val renderMode: RenderMode = RenderMode.CONSOLE_ART,
+    val artPack: ConsoleArtPack? = null,
+    val useIconicFaceColors: Boolean = true,
+    val savedCustomTheme: LayoutTheme? = null
 ) {
     fun clampedOpacity(): Float = clampOpacity(opacity)
+
+    fun effectiveArtPack(): ConsoleArtPack = artPack ?: when (glyphStyle) {
+        GlyphStyle.XBOX -> ConsoleArtPack.XBOX
+        GlyphStyle.PLAYSTATION -> ConsoleArtPack.PLAYSTATION
+        GlyphStyle.NINTENDO -> ConsoleArtPack.SWITCH
+        GlyphStyle.MINIMAL_TEXT -> ConsoleArtPack.NONE
+    }
+
+    fun usesConsoleArt(): Boolean =
+        renderMode == RenderMode.CONSOLE_ART && effectiveArtPack() != ConsoleArtPack.NONE
 
     companion object {
         const val MIN_OPACITY = 0.25f

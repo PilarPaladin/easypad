@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- GameCube concave silver Start/Pause button -->
+    <path
+        android:fillColor="#94A3B8"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="3.5"
+        android:pathData="M48,8 A40,40 0 1,1 47.99,8 Z" />
+    <path
+        android:fillColor="#7C8BA1"
+        android:pathData="M48,18 A30,30 0 1,1 47.99,18 Z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M40,36 L62,48 L40,60 Z" />
+</vector>

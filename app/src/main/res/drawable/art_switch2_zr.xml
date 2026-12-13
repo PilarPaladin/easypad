@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="80dp"
+    android:viewportWidth="144"
+    android:viewportHeight="80">
+    <!-- Distinct Switch 2 sculpted dual-tone ZR trigger with vibrant coral-red edge accent -->
+    <path
+        android:fillColor="#1A1E24"
+        android:strokeColor="#FB7185"
+        android:strokeWidth="3.2"
+        android:pathData="M130,26 C126,12 108,8 76,8 L26,8 C16,8 10,14 10,24 L14,58 C16,67 24,72 36,72 L110,72 C124,72 134,62 133,48 Z" />
+    <path
+        android:fillColor="#252B34"
+        android:pathData="M24,18 L120,18 L123,49 C124,58 118,64 108,64 L41,64 C34,64 29,61 28,56 Z" />
+    <path
+        android:strokeColor="#F43F5E"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M28,13 L118,13" />
+</vector>

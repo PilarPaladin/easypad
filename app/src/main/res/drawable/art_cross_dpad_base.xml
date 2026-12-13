@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Classic sculpted Nintendo / Steam Deck / Wii U cross D-Pad -->
+    <path
+        android:fillColor="#15181E"
+        android:pathData="M33,6 L63,6 L63,33 L90,33 L90,63 L63,63 L63,90 L33,90 L33,63 L6,63 L6,33 L33,33 Z" />
+    <path
+        android:fillColor="#262B33"
+        android:strokeColor="#646D7A"
+        android:strokeWidth="2.4"
+        android:pathData="M35,8 L61,8 L61,35 L88,35 L88,61 L61,61 L61,88 L35,88 L35,61 L8,61 L8,35 L35,35 Z" />
+    <!-- Recessed center pivot -->
+    <path
+        android:fillColor="#1B1F26"
+        android:strokeColor="#474F5C"
+        android:strokeWidth="1.5"
+        android:pathData="M48,39 A9,9 0 1,1 47.99,39 Z" />
+    <!-- Subtle tactile directional ridges -->
+    <path android:fillColor="#94A3B8" android:pathData="M48,15 L54,25 L42,25 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M48,81 L54,71 L42,71 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M15,48 L25,42 L25,54 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M81,48 L71,42 L71,54 Z" />
+</vector>

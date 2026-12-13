@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="80dp"
+    android:viewportWidth="144"
+    android:viewportHeight="80">
+    <!-- Iconic GameCube sculpted silver-slate L/R analog shoulder trigger -->
+    <path
+        android:fillColor="#64748B"
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="3"
+        android:pathData="M16,24 C20,11 40,8 72,8 C104,8 124,11 128,24 L132,54 C133,66 124,72 110,72 L34,72 C20,72 11,66 12,54 Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M24,18 L120,18 L122,52 C123,60 117,64 108,64 L36,64 C27,64 21,60 22,52 Z" />
+</vector>

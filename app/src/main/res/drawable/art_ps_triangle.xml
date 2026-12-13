@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Iconic Teal-Green Triangle -->
+    <path
+        android:fillColor="#181C26"
+        android:strokeColor="#34D399"
+        android:strokeWidth="3.8"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#222836"
+        android:pathData="M48,12 A36,36 0 1,1 47.99,12 Z" />
+    <path
+        android:fillColor="#28FFFFFF"
+        android:pathData="M25,24 C34,14 62,14 71,24 C60,19 36,19 25,24 Z" />
+    <path
+        android:strokeColor="#34D399"
+        android:strokeWidth="7.0"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M48,25 L69,63 L27,63 Z" />
+</vector>

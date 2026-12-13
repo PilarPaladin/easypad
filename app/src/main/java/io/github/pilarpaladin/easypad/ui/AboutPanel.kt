@@ -1,21 +1,27 @@
 package io.github.pilarpaladin.easypad.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.R
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import java.util.Locale
 
@@ -32,14 +38,38 @@ fun AboutPanel(
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF23262F))
                 .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("EasyPad v$versionName", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "Bluetooth Classic HID Gamepad (Driverless)",
-                color = Color(0xFF9AA0B0),
-                fontSize = 12.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_background),
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        contentDescription = "EasyPad App Icon",
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("EasyPad v$versionName", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Bluetooth Classic HID Gamepad (Driverless)",
+                        color = Color(0xFF9AA0B0),
+                        fontSize = 12.sp
+                    )
+                }
+            }
             Text(
                 text = "9-byte unnumbered report (reportId = 0) • SDP 0x08 • 125 Hz analog / ~1 ms digital bypass",
                 color = Color(0xFF9AA0B0),

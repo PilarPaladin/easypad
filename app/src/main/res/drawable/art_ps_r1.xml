@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="72dp"
+    android:viewportWidth="144"
+    android:viewportHeight="72">
+    <!-- DualSense curved matte-slate R1 bumper -->
+    <path
+        android:fillColor="#222736"
+        android:strokeColor="#64789E"
+        android:strokeWidth="3"
+        android:pathData="M130,36 C128,14 104,10 72,10 L22,10 C14,10 10,16 10,26 L10,52 C10,58 16,62 24,62 L120,62 C128,62 132,52 130,36 Z" />
+    <path
+        android:strokeColor="#5093C5FD"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M120,18 C98,14 48,14 20,15" />
+</vector>

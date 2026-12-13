@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Iconic GameCube curved horizontal kidney-bean 'Y' button (sits above A) -->
+    <path
+        android:fillColor="#94A3B8"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="3.2"
+        android:pathData="M10,60 C12,40 28,24 48,24 C68,24 84,40 86,60 C87,71 76,74 67,68 C58,62 53,60 48,60 C43,60 38,62 29,68 C20,74 9,71 10,60 Z" />
+    <path
+        android:strokeColor="#1E293B"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M37,36 L48,49 L59,36 M48,49 L48,59" />
+</vector>

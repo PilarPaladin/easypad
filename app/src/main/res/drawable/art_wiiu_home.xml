@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Wii U Pro glossy obsidian Home button with luminous cyan-blue ring -->
+    <path
+        android:fillColor="#121418"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.5"
+        android:pathData="M48,5 A43,43 0 1,1 47.99,5 Z" />
+    <path
+        android:fillColor="#1E222A"
+        android:pathData="M48,12 A36,36 0 1,1 47.99,12 Z" />
+    <path
+        android:fillColor="#30FFFFFF"
+        android:pathData="M24,25 C34,14 62,14 72,25 C60,20 36,20 24,25 Z" />
+    <!-- Clean house glyph -->
+    <path
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M26,48 L48,28 L70,48 M33,46 L33,66 L63,66 L63,46" />
+</vector>

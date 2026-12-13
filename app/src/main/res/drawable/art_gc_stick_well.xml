@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Iconic GameCube octagonal stick gate -->
+    <path
+        android:fillColor="#171A22"
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="3.2"
+        android:pathData="M31,7 L65,7 L89,31 L89,65 L65,89 L31,89 L7,65 L7,31 Z" />
+    <path
+        android:fillColor="#11131A"
+        android:strokeColor="#475569"
+        android:strokeWidth="1.8"
+        android:pathData="M34,14 L62,14 L82,34 L82,62 L62,82 L34,82 L14,62 L14,34 Z" />
+</vector>

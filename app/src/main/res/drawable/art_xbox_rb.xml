@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="72dp"
+    android:viewportWidth="144"
+    android:viewportHeight="72">
+    <!-- Sculpted curved right bumper (RB) -->
+    <path
+        android:fillColor="#23282E"
+        android:strokeColor="#5A6470"
+        android:strokeWidth="3"
+        android:pathData="M134,44 C134,20 110,10 72,10 L20,10 C12,10 8,16 8,24 L8,52 C8,58 13,62 20,62 L120,62 C129,62 134,55 134,44 Z" />
+    <path
+        android:strokeColor="#48FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M120,20 C104,14 76,14 18,14" />
+</vector>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Outer metallic bezel -->
+    <path
+        android:fillColor="#16191D"
+        android:strokeColor="#5A636E"
+        android:strokeWidth="3"
+        android:pathData="M48,4 A44,44 0 1,1 47.99,4 Z" />
+    <!-- Glossy inner dome -->
+    <path
+        android:fillColor="#22272D"
+        android:pathData="M48,10 A38,38 0 1,1 47.99,10 Z" />
+    <!-- Top specular reflection arc -->
+    <path
+        android:fillColor="#33FFFFFF"
+        android:pathData="M24,26 C32,14 64,14 72,26 C62,21 34,21 24,26 Z" />
+    <!-- Luminous curved crossed X-ribbons (Xbox-inspired sphere emblem) -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M24,24 C34,29 44,37 48,44 C52,37 62,29 72,24 C63,34 55,44 53,50 C59,57 67,67 73,74 C63,68 54,60 48,53 C42,60 33,68 23,74 C29,67 37,57 43,50 C41,44 33,34 24,24 Z" />
+    <!-- Crisp inner white highlight along X-crest -->
+    <path
+        android:strokeColor="#DCFCE7"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M29,28 Q48,40 67,68 M67,28 Q48,40 29,68" />
+</vector>
