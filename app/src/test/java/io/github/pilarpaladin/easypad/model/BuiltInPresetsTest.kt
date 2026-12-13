@@ -65,6 +65,9 @@ class BuiltInPresetsTest {
                     is ControlElement.Trigger -> triggers.add(el.side)
                     is ControlElement.Dpad -> hasDpad = true
                     is ControlElement.DpadButton -> hasDpad = true
+                    is ControlElement.ComboButton -> reachableButtons.addAll(el.effectiveButtons())
+                    is ControlElement.TurboButton -> reachableButtons.add(el.button)
+                    is ControlElement.Touchpad -> Unit
                 }
             }
 

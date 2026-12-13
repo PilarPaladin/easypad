@@ -264,6 +264,36 @@ object ProfileValidator {
                     )
                 }
             )
+
+            is ControlElement.ComboButton -> control.copy(
+                id = safeId,
+                cx = cx,
+                cy = cy,
+                width = width,
+                height = height,
+                buttons = control.effectiveButtons().take(8),
+                label = control.label.trim().ifEmpty { "Combo" }.take(24)
+            )
+
+            is ControlElement.TurboButton -> control.copy(
+                id = safeId,
+                cx = cx,
+                cy = cy,
+                width = width,
+                height = height,
+                rateHz = control.clampedRateHz(),
+                label = control.label.trim().ifEmpty { "Turbo" }.take(24)
+            )
+
+            is ControlElement.Touchpad -> control.copy(
+                id = safeId,
+                cx = cx,
+                cy = cy,
+                width = width,
+                height = height,
+                label = control.label.trim().ifEmpty { "Touchpad" }.take(24),
+                pulseDurationMs = control.clampedPulseDurationMs()
+            )
         }
     }
 

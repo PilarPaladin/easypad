@@ -5,13 +5,16 @@ import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
+import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GamepadState
 import io.github.pilarpaladin.easypad.model.HatDirection
 import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
+import io.github.pilarpaladin.easypad.model.TouchpadAction
 import io.github.pilarpaladin.easypad.model.TriggerMode
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.transport.HidDescriptor
+import kotlin.math.abs
 import kotlin.math.hypot
 
 data class ResolvedControl(
@@ -52,6 +55,26 @@ data class ResolvedControl(
             }
             is ControlElement.Cluster -> {
                 ClusterResolver.containsAnyMember(px, py, cx, cy, width, height, element.members)
+            }
+            is ControlElement.ComboButton -> {
+                if (element.isRectangular) {
+                    px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
+                        py in (cy - height * 0.5f)..(cy + height * 0.5f)
+                } else {
+                    hypot(px - cx, py - cy) <= minOf(width, height) * 0.5f
+                }
+            }
+            is ControlElement.TurboButton -> {
+                if (element.isRectangular) {
+                    px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
+                        py in (cy - height * 0.5f)..(cy + height * 0.5f)
+                } else {
+                    hypot(px - cx, py - cy) <= minOf(width, height) * 0.5f
+                }
+            }
+            is ControlElement.Touchpad -> {
+                px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
+                    py in (cy - height * 0.5f)..(cy + height * 0.5f)
             }
         }
     }
@@ -122,12 +145,32 @@ class TouchRouter {
     private val controlClusterMemberMask = IntArray(MAX_CONTROLS)
     private val controlDpadHat = Array(MAX_CONTROLS) { HatDirection.CENTER }
 
+    // Pre-allocated Turbo & Touchpad state arrays (zero allocations on hot path)
+    private val turboHeld = BooleanArray(MAX_CONTROLS)
+    private val turboPulseHigh = BooleanArray(MAX_CONTROLS)
+    private val turboNextToggleMs = LongArray(MAX_CONTROLS) { Long.MAX_VALUE }
+
+    private val touchpadActiveCount = IntArray(MAX_CONTROLS)
+    private val touchpadGestureStartMs = LongArray(MAX_CONTROLS)
+    private val touchpadMaxFingers = IntArray(MAX_CONTROLS)
+    private val touchpadGestureConsumed = BooleanArray(MAX_CONTROLS)
+    private val touchpadGestureMovedFar = BooleanArray(MAX_CONTROLS)
+    private val touchpadPulseAction = Array(MAX_CONTROLS) { TouchpadAction.NONE }
+    private val touchpadPulseUntilMs = LongArray(MAX_CONTROLS)
+    private val touchpadFlashKind = IntArray(MAX_CONTROLS)
+
     // Scratch previous-frame buffers for exact visual diffing without allocations
     private val prevControlStickX = FloatArray(MAX_CONTROLS)
     private val prevControlStickY = FloatArray(MAX_CONTROLS)
     private val prevControlTriggerVal = FloatArray(MAX_CONTROLS)
     private val prevControlClusterMemberMask = IntArray(MAX_CONTROLS)
     private val prevControlDpadHat = Array(MAX_CONTROLS) { HatDirection.CENTER }
+    private val prevTurboPulseHigh = BooleanArray(MAX_CONTROLS)
+    private val prevTouchpadFlashKind = IntArray(MAX_CONTROLS)
+
+    /** Earliest uptime timestamp (ms) for an active Turbo toggle or Touchpad pulse release, or [Long.MAX_VALUE] if idle. */
+    var nextScheduledTickAtMs: Long = Long.MAX_VALUE
+        private set
 
     // Track previous rim/notch state for subtle analog haptics
     private var prevLeftStickAtRim = false
@@ -173,6 +216,12 @@ class TouchRouter {
     fun getControlDpadHat(controlIndex: Int): HatDirection =
         if (controlIndex in 0 until MAX_CONTROLS) controlDpadHat[controlIndex] else HatDirection.CENTER
 
+    fun isTurboPulseHigh(controlIndex: Int): Boolean =
+        controlIndex in 0 until MAX_CONTROLS && turboPulseHigh[controlIndex]
+
+    fun getTouchpadFlashKind(controlIndex: Int): Int =
+        if (controlIndex in 0 until MAX_CONTROLS) touchpadFlashKind[controlIndex] else TOUCHPAD_FLASH_NONE
+
     fun setControls(controls: List<ResolvedControl>, surfaceWidth: Float = surfaceWidthPx, surfaceHeight: Float = surfaceHeightPx) {
         activeControls = controls
         surfaceWidthPx = surfaceWidth.coerceAtLeast(1f)
@@ -184,7 +233,8 @@ class TouchRouter {
         pointerId: Int,
         px: Float,
         py: Float,
-        controls: List<ResolvedControl> = activeControls
+        controls: List<ResolvedControl> = activeControls,
+        nowUptimeMs: Long = 0L
     ): Boolean {
         activeControls = controls
         val limit = minOf(controls.size, 64)
@@ -251,7 +301,27 @@ class TouchRouter {
         pointerAnchorY[slot] = py
         pointerControlMask[slot] = hitMask
 
-        return recomputeAndDiff()
+        // Track Touchpad multi-finger down gestures cleanly without allocations
+        var remDown = hitMask
+        while (remDown != 0L) {
+            val bitIdx = java.lang.Long.numberOfTrailingZeros(remDown)
+            remDown = remDown and (remDown - 1L)
+            if (bitIdx < limit && controls[bitIdx].element is ControlElement.Touchpad) {
+                touchpadActiveCount[bitIdx]++
+                if (touchpadActiveCount[bitIdx] == 1) {
+                    touchpadGestureStartMs[bitIdx] = nowUptimeMs
+                    touchpadMaxFingers[bitIdx] = 1
+                    touchpadGestureConsumed[bitIdx] = false
+                    touchpadGestureMovedFar[bitIdx] = false
+                } else {
+                    if (touchpadActiveCount[bitIdx] > touchpadMaxFingers[bitIdx]) {
+                        touchpadMaxFingers[bitIdx] = touchpadActiveCount[bitIdx]
+                    }
+                }
+            }
+        }
+
+        return recomputeAndDiff(nowUptimeMs)
     }
 
     fun updatePointerPosition(pointerId: Int, px: Float, py: Float): Boolean {
@@ -262,9 +332,9 @@ class TouchRouter {
         return true
     }
 
-    fun commitPointerMoves(): Boolean = recomputeAndDiff()
+    fun commitPointerMoves(nowUptimeMs: Long = 0L): Boolean = recomputeAndDiff(nowUptimeMs)
 
-    fun onPointerMove(pointerId: Int, px: Float, py: Float): Boolean {
+    fun onPointerMove(pointerId: Int, px: Float, py: Float, nowUptimeMs: Long = 0L): Boolean {
         if (!updatePointerPosition(pointerId, px, py)) {
             lastHidStateChanged = false
             lastVisualStateChanged = false
@@ -273,10 +343,10 @@ class TouchRouter {
             lastTriggeredAnalogHaptic = false
             return false
         }
-        return recomputeAndDiff()
+        return recomputeAndDiff(nowUptimeMs)
     }
 
-    fun onPointerUp(pointerId: Int): Boolean {
+    fun onPointerUp(pointerId: Int, nowUptimeMs: Long = 0L): Boolean {
         val slot = findSlotForId(pointerId)
         if (slot < 0) {
             lastHidStateChanged = false
@@ -286,10 +356,58 @@ class TouchRouter {
             lastTriggeredAnalogHaptic = false
             return false
         }
+
+        // Evaluate Touchpad tap / two-finger tap on release before clearing pointer slot
+        val controls = activeControls
+        val limit = minOf(controls.size, MAX_CONTROLS)
+        var remUp = pointerControlMask[slot]
+        val upDx = pointerX[slot] - pointerDownX[slot]
+        val upDy = pointerY[slot] - pointerDownY[slot]
+        val upDistSq = upDx * upDx + upDy * upDy
+        while (remUp != 0L) {
+            val bitIdx = java.lang.Long.numberOfTrailingZeros(remUp)
+            remUp = remUp and (remUp - 1L)
+            if (bitIdx < limit) {
+                val rc = controls[bitIdx]
+                val el = rc.element
+                if (el is ControlElement.Touchpad) {
+                    val threshold = touchpadSwipeThresholdPx(rc)
+                    if (upDistSq >= threshold * threshold) {
+                        touchpadGestureMovedFar[bitIdx] = true
+                    }
+                    touchpadActiveCount[bitIdx] = (touchpadActiveCount[bitIdx] - 1).coerceAtLeast(0)
+                    if (!touchpadGestureConsumed[bitIdx] && !touchpadGestureMovedFar[bitIdx]) {
+                        val elapsed = (nowUptimeMs - touchpadGestureStartMs[bitIdx]).coerceAtLeast(0L)
+                        if (touchpadMaxFingers[bitIdx] >= 2) {
+                            if (elapsed <= TOUCHPAD_TWO_FINGER_TAP_MAX_MS) {
+                                triggerTouchpadPulse(bitIdx, el.twoFingerTapAction, TOUCHPAD_FLASH_TWO_TAP, el.clampedPulseDurationMs(), nowUptimeMs)
+                                touchpadGestureConsumed[bitIdx] = true
+                            }
+                        } else if (touchpadActiveCount[bitIdx] == 0) {
+                            if (elapsed <= TOUCHPAD_SINGLE_TAP_MAX_MS) {
+                                triggerTouchpadPulse(bitIdx, el.singleTapAction, TOUCHPAD_FLASH_TAP, el.clampedPulseDurationMs(), nowUptimeMs)
+                                touchpadGestureConsumed[bitIdx] = true
+                            }
+                        }
+                    }
+                    if (touchpadActiveCount[bitIdx] == 0) {
+                        touchpadMaxFingers[bitIdx] = 0
+                        touchpadGestureConsumed[bitIdx] = false
+                        touchpadGestureMovedFar[bitIdx] = false
+                    }
+                }
+            }
+        }
+
         pointerActive[slot] = false
         pointerControlMask[slot] = 0L
-        return recomputeAndDiff()
+        return recomputeAndDiff(nowUptimeMs)
     }
+
+    /**
+     * Advances time-driven Turbo pulses and Touchpad short pulses at [nowUptimeMs] with zero allocations.
+     */
+    fun advanceTime(nowUptimeMs: Long): Boolean = recomputeAndDiff(nowUptimeMs)
 
     fun reset(): GamepadState {
         for (i in 0 until MAX_POINTERS) {
@@ -301,6 +419,7 @@ class TouchRouter {
         leftProgressiveTrigger.active = false
         rightProgressiveTrigger.active = false
         activeControlMask = 0L
+        nextScheduledTickAtMs = Long.MAX_VALUE
         for (i in 0 until MAX_CONTROLS) {
             controlStickX[i] = 0f
             controlStickY[i] = 0f
@@ -312,6 +431,19 @@ class TouchRouter {
             prevControlTriggerVal[i] = 0f
             prevControlClusterMemberMask[i] = 0
             prevControlDpadHat[i] = HatDirection.CENTER
+            turboHeld[i] = false
+            turboPulseHigh[i] = false
+            turboNextToggleMs[i] = Long.MAX_VALUE
+            prevTurboPulseHigh[i] = false
+            touchpadActiveCount[i] = 0
+            touchpadGestureStartMs[i] = 0L
+            touchpadMaxFingers[i] = 0
+            touchpadGestureConsumed[i] = false
+            touchpadGestureMovedFar[i] = false
+            touchpadPulseAction[i] = TouchpadAction.NONE
+            touchpadPulseUntilMs[i] = 0L
+            touchpadFlashKind[i] = TOUCHPAD_FLASH_NONE
+            prevTouchpadFlashKind[i] = TOUCHPAD_FLASH_NONE
         }
         prevLeftStickAtRim = false
         prevRightStickAtRim = false
@@ -348,7 +480,23 @@ class TouchRouter {
         return -1
     }
 
-    private fun recomputeAndDiff(): Boolean {
+    private fun touchpadSwipeThresholdPx(rc: ResolvedControl): Float =
+        maxOf(24f, minOf(rc.width, rc.height) * TOUCHPAD_SWIPE_THRESHOLD_FRACTION)
+
+    private fun triggerTouchpadPulse(
+        controlIndex: Int,
+        action: TouchpadAction,
+        flashKind: Int,
+        pulseDurationMs: Long,
+        nowUptimeMs: Long
+    ) {
+        if (action == TouchpadAction.NONE) return
+        touchpadPulseAction[controlIndex] = action
+        touchpadPulseUntilMs[controlIndex] = nowUptimeMs + pulseDurationMs
+        touchpadFlashKind[controlIndex] = flashKind
+    }
+
+    private fun recomputeAndDiff(nowUptimeMs: Long = 0L): Boolean {
         var lx = 0f
         var ly = 0f
         var rx = 0f
@@ -362,6 +510,8 @@ class TouchRouter {
         var dpadLeft = false
         var dpadRight = false
         var mask = 0
+        var touchedTurboMask = 0L
+        var nextTickMs = Long.MAX_VALUE
 
         var leftRimNow = false
         var rightRimNow = false
@@ -402,6 +552,8 @@ class TouchRouter {
             prevControlTriggerVal[i] = controlTriggerVal[i]
             prevControlClusterMemberMask[i] = controlClusterMemberMask[i]
             prevControlDpadHat[i] = controlDpadHat[i]
+            prevTurboPulseHigh[i] = turboPulseHigh[i]
+            prevTouchpadFlashKind[i] = touchpadFlashKind[i]
             controlStickX[i] = 0f
             controlStickY[i] = 0f
             controlTriggerVal[i] = 0f
@@ -638,9 +790,113 @@ class TouchRouter {
                             }
                         }
                     }
+                    is ControlElement.ComboButton -> {
+                        val comboButtons = if (el.buttons.size >= 2) el.buttons else ControlElement.ComboButton.DEFAULT_COMBO_BUTTONS
+                        for (j in 0 until comboButtons.size) {
+                            val btn = comboButtons[j]
+                            mask = mask or (1 shl btn.bitIndex)
+                            if (btn == GamepadButton.L2) lt = 1f
+                            if (btn == GamepadButton.R2) rt = 1f
+                        }
+                    }
+                    is ControlElement.TurboButton -> {
+                        touchedTurboMask = touchedTurboMask or (1L shl bitIndex)
+                    }
+                    is ControlElement.Touchpad -> {
+                        val dx = px - downX
+                        val dy = py - downY
+                        val threshold = touchpadSwipeThresholdPx(rc)
+                        if (dx * dx + dy * dy >= threshold * threshold) {
+                            touchpadGestureMovedFar[bitIndex] = true
+                            if (!touchpadGestureConsumed[bitIndex] && touchpadMaxFingers[bitIndex] == 1) {
+                                touchpadGestureConsumed[bitIndex] = true
+                                val action: TouchpadAction
+                                val flashKind: Int
+                                if (abs(dx) >= abs(dy)) {
+                                    if (dx < 0f) {
+                                        action = el.swipeLeftAction
+                                        flashKind = TOUCHPAD_FLASH_LEFT
+                                    } else {
+                                        action = el.swipeRightAction
+                                        flashKind = TOUCHPAD_FLASH_RIGHT
+                                    }
+                                } else {
+                                    if (dy < 0f) {
+                                        action = el.swipeUpAction
+                                        flashKind = TOUCHPAD_FLASH_UP
+                                    } else {
+                                        action = el.swipeDownAction
+                                        flashKind = TOUCHPAD_FLASH_DOWN
+                                    }
+                                }
+                                triggerTouchpadPulse(bitIndex, action, flashKind, el.clampedPulseDurationMs(), nowUptimeMs)
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        // Update Turbo rapid-fire pulses & Touchpad short pulses (zero allocations, bitwise OR coexistence)
+        for (i in 0 until limit) {
+            when (val el = controls[i].element) {
+                is ControlElement.TurboButton -> {
+                    val isHeldNow = (touchedTurboMask and (1L shl i)) != 0L
+                    if (isHeldNow) {
+                        val halfPeriodMs = (500L / el.clampedRateHz()).coerceAtLeast(10L)
+                        if (!turboHeld[i]) {
+                            turboHeld[i] = true
+                            turboPulseHigh[i] = true
+                            turboNextToggleMs[i] = nowUptimeMs + halfPeriodMs
+                        } else if (nowUptimeMs >= turboNextToggleMs[i]) {
+                            turboPulseHigh[i] = !turboPulseHigh[i]
+                            turboNextToggleMs[i] = nowUptimeMs + halfPeriodMs
+                        }
+                        if (turboNextToggleMs[i] < nextTickMs) {
+                            nextTickMs = turboNextToggleMs[i]
+                        }
+                        if (turboPulseHigh[i]) {
+                            val btn = el.button
+                            mask = mask or (1 shl btn.bitIndex)
+                            if (btn == GamepadButton.L2) lt = 1f
+                            if (btn == GamepadButton.R2) rt = 1f
+                        }
+                    } else {
+                        turboHeld[i] = false
+                        turboPulseHigh[i] = false
+                        turboNextToggleMs[i] = Long.MAX_VALUE
+                    }
+                }
+                is ControlElement.Touchpad -> {
+                    val activeAction = touchpadPulseAction[i]
+                    if (activeAction != TouchpadAction.NONE) {
+                        if (nowUptimeMs >= touchpadPulseUntilMs[i]) {
+                            touchpadPulseAction[i] = TouchpadAction.NONE
+                            touchpadPulseUntilMs[i] = 0L
+                            touchpadFlashKind[i] = TOUCHPAD_FLASH_NONE
+                        } else {
+                            if (touchpadPulseUntilMs[i] < nextTickMs) {
+                                nextTickMs = touchpadPulseUntilMs[i]
+                            }
+                            activeAction.button?.let { btn ->
+                                mask = mask or (1 shl btn.bitIndex)
+                                if (btn == GamepadButton.L2) lt = 1f
+                                if (btn == GamepadButton.R2) rt = 1f
+                            }
+                            when (activeAction.dpadArm) {
+                                DpadArm.UP -> dpadUp = true
+                                DpadArm.DOWN -> dpadDown = true
+                                DpadArm.LEFT -> dpadLeft = true
+                                DpadArm.RIGHT -> dpadRight = true
+                                null -> Unit
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        nextScheduledTickAtMs = nextTickMs
 
         // Cross D-pad takes precedence over individual 4-button arms if actively touched
         val hat = if (crossTouched) {
@@ -697,7 +953,9 @@ class TouchRouter {
                     prevControlStickY[i] != controlStickY[i] ||
                     prevControlTriggerVal[i] != controlTriggerVal[i] ||
                     prevControlClusterMemberMask[i] != controlClusterMemberMask[i] ||
-                    prevControlDpadHat[i] != controlDpadHat[i]
+                    prevControlDpadHat[i] != controlDpadHat[i] ||
+                    prevTurboPulseHigh[i] != turboPulseHigh[i] ||
+                    prevTouchpadFlashKind[i] != touchpadFlashKind[i]
                 ) {
                     visualChanged = true
                     break
@@ -751,5 +1009,17 @@ class TouchRouter {
     companion object {
         const val MAX_POINTERS = 16
         const val MAX_CONTROLS = 64
+
+        const val TOUCHPAD_SWIPE_THRESHOLD_FRACTION = 0.22f
+        const val TOUCHPAD_SINGLE_TAP_MAX_MS = 280L
+        const val TOUCHPAD_TWO_FINGER_TAP_MAX_MS = 350L
+
+        const val TOUCHPAD_FLASH_NONE = 0
+        const val TOUCHPAD_FLASH_UP = 1
+        const val TOUCHPAD_FLASH_DOWN = 2
+        const val TOUCHPAD_FLASH_LEFT = 3
+        const val TOUCHPAD_FLASH_RIGHT = 4
+        const val TOUCHPAD_FLASH_TAP = 5
+        const val TOUCHPAD_FLASH_TWO_TAP = 6
     }
 }

@@ -94,6 +94,7 @@ fun LayoutEditorOverlay(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showLabelDialog by remember { mutableStateOf(false) }
+    var showCustomInspectorDialog by remember { mutableStateOf(false) }
     var throwPreviewActive by remember { mutableStateOf(false) }
     var throwPreviewNonce by remember { mutableIntStateOf(0) }
 
@@ -551,6 +552,23 @@ fun LayoutEditorOverlay(
                                         selectedIndex = -1
                                     }
                                 }
+                                is ControlElement.ComboButton -> {
+                                    EditorPill("Configure", compact = true) { showCustomInspectorDialog = true }
+                                }
+                                is ControlElement.TurboButton -> {
+                                    EditorPill("${sel.clampedRateHz()} Hz", compact = true) {
+                                        val steps = ControlElement.TurboButton.RATE_STEPS_HZ
+                                        val nextIdx = (steps.indexOfFirst { it > sel.clampedRateHz() }).let {
+                                            if (it < 0) 0 else it
+                                        }
+                                        val updated = sel.copy(rateHz = steps[nextIdx])
+                                        commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                    }
+                                    EditorPill("Configure", compact = true) { showCustomInspectorDialog = true }
+                                }
+                                is ControlElement.Touchpad -> {
+                                    EditorPill("Gestures", compact = true) { showCustomInspectorDialog = true }
+                                }
                                 else -> Unit
                             }
 
@@ -637,6 +655,9 @@ fun LayoutEditorOverlay(
                             }
                             EditorPanelPage.ADD_CONTROL -> {
                                 val items = listOf(
+                                    "combo_btn" to "Combo / Macro Button",
+                                    "turbo_btn" to "Turbo / Rapid-Fire Button",
+                                    "touchpad" to "Touchpad / Gesture Zone",
                                     "ls_fixed" to "Left Stick (Locked)",
                                     "ls_dynamic" to "Left Stick (Dynamic Zone)",
                                     "rs_fixed" to "Right Stick (Locked)",
@@ -864,6 +885,36 @@ fun LayoutEditorOverlay(
             else -> {
                 showLabelDialog = false
             }
+        }
+    }
+
+    if (showCustomInspectorDialog && selectedIndex in layout.controls.indices) {
+        when (val targetEl = layout.controls[selectedIndex]) {
+            is ControlElement.ComboButton -> ComboButtonInspectorDialog(
+                element = targetEl,
+                onSave = { updated ->
+                    commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                    showCustomInspectorDialog = false
+                },
+                onDismiss = { showCustomInspectorDialog = false }
+            )
+            is ControlElement.TurboButton -> TurboButtonInspectorDialog(
+                element = targetEl,
+                onSave = { updated ->
+                    commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                    showCustomInspectorDialog = false
+                },
+                onDismiss = { showCustomInspectorDialog = false }
+            )
+            is ControlElement.Touchpad -> TouchpadInspectorDialog(
+                element = targetEl,
+                onSave = { updated ->
+                    commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                    showCustomInspectorDialog = false
+                },
+                onDismiss = { showCustomInspectorDialog = false }
+            )
+            else -> showCustomInspectorDialog = false
         }
     }
 
@@ -1112,6 +1163,44 @@ private fun DrawScope.drawControlPreview(
                         }
                     }
                 }
+            }
+        }
+        is ControlElement.ComboButton -> {
+            val minDim = minOf(b.width, b.height)
+            if (el.isRectangular) {
+                val corner = minDim * 0.30f
+                drawRoundRect(fillCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner))
+                drawRoundRect(strokeCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner), style = Stroke(strokePx, pathEffect = dash))
+            } else {
+                val r = minDim * 0.5f
+                drawCircle(fillCol, radius = r, center = Offset(b.cx, b.cy))
+                drawCircle(strokeCol, radius = r, center = Offset(b.cx, b.cy), style = Stroke(strokePx, pathEffect = dash))
+            }
+            drawIntoCanvas { c ->
+                glyphDrawer.drawFittedText(c.nativeCanvas, el.label, b.cx, b.cy, minDim * 0.32f, b.width * 0.80f, labelColor)
+            }
+        }
+        is ControlElement.TurboButton -> {
+            val minDim = minOf(b.width, b.height)
+            if (el.isRectangular) {
+                val corner = minDim * 0.30f
+                drawRoundRect(fillCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner))
+                drawRoundRect(strokeCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner), style = Stroke(strokePx, pathEffect = dash))
+            } else {
+                val r = minDim * 0.5f
+                drawCircle(fillCol, radius = r, center = Offset(b.cx, b.cy))
+                drawCircle(strokeCol, radius = r, center = Offset(b.cx, b.cy), style = Stroke(strokePx, pathEffect = dash))
+            }
+            drawIntoCanvas { c ->
+                glyphDrawer.drawFittedText(c.nativeCanvas, "${el.label} ${el.clampedRateHz()}Hz", b.cx, b.cy, minDim * 0.28f, b.width * 0.82f, labelColor)
+            }
+        }
+        is ControlElement.Touchpad -> {
+            val corner = minOf(b.width, b.height) * 0.14f
+            drawRoundRect(fillCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner))
+            drawRoundRect(strokeCol, Offset(b.left, b.top), Size(b.width, b.height), CornerRadius(corner, corner), style = Stroke(strokePx, pathEffect = dash))
+            drawIntoCanvas { c ->
+                glyphDrawer.drawFittedText(c.nativeCanvas, el.label, b.cx, b.cy, minOf(b.width, b.height) * 0.22f, b.width * 0.80f, labelColor)
             }
         }
     }

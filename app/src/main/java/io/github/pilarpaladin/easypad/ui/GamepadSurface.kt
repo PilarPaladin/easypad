@@ -11,6 +11,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -87,9 +88,19 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     var transport: GamepadTransport? = null
     var haptics: LocalHapticsEngine? = null
     var interactive: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                removeCallbacks(routerTickRunnable)
+            }
+        }
     var gamepadLayout: GamepadLayout? = null
         private set
     var lastResetNonce: Int = 0
+
+    // Pre-allocated timer runnable for Turbo rapid-fire & Touchpad short pulses (zero allocations)
+    private val routerTickRunnable = Runnable { handleRouterTick() }
 
     private val router = TouchRouter()
     private val glyphDrawer = VectorGlyphDrawer()
@@ -177,6 +188,19 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     private val triggerPressedBitmapPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
     private val scratchRect = RectF()
     private val exclusionRects = listOf(Rect(), Rect())
+    private val touchpadDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(60, 255, 255, 255)
+        style = Paint.Style.FILL
+    }
+    private val touchpadFlashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 138, 180, 248)
+        style = Paint.Style.FILL
+    }
+    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(200, 138, 180, 248)
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
 
     private var restLabelColor: Int = Color.WHITE
     private var pressedLabelColor: Int = Color.WHITE
@@ -188,6 +212,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
 
     fun setGamepadLayout(newLayout: GamepadLayout) {
         val hadPrevious = gamepadLayout != null
+        removeCallbacks(routerTickRunnable)
         gamepadLayout = newLayout
         applyThemePaints(newLayout)
         touchState = router.reset()
@@ -279,12 +304,41 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     }
 
     fun resetInputState() {
+        removeCallbacks(routerTickRunnable)
         touchState = router.reset()
         gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
         tiltSteerX = 0f
         hardwareInputMask = 0
         effectiveState = GamepadState.NEUTRAL
         invalidate()
+    }
+
+    private fun syncRouterTickSchedule(nowUptimeMs: Long) {
+        removeCallbacks(routerTickRunnable)
+        if (!interactive) return
+        val nextAt = router.nextScheduledTickAtMs
+        if (nextAt != Long.MAX_VALUE) {
+            val delayMs = (nextAt - nowUptimeMs).coerceAtLeast(1L)
+            postDelayed(routerTickRunnable, delayMs)
+        }
+    }
+
+    private fun handleRouterTick() {
+        if (!interactive) return
+        val nowMs = SystemClock.uptimeMillis()
+        val changed = router.advanceTime(nowMs)
+        if (changed) {
+            touchState = router.currentState
+            if (router.lastHidStateChanged) {
+                effectiveState = applyMotionAndHardwareToState(touchState)
+                transport?.submitState(effectiveState, nowMs, router.lastChangeWasDigitalEdge)
+            }
+            if (router.lastTriggeredDigitalHaptic) {
+                haptics?.playDigitalPress()
+            }
+            invalidate()
+        }
+        syncRouterTickSchedule(nowMs)
     }
 
     private fun applyThemePaints(layout: GamepadLayout) {
@@ -378,6 +432,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(routerTickRunnable)
         super.onDetachedFromWindow()
         if (hardwareInputBridge?.receiver === this) {
             hardwareInputBridge?.receiver = null
@@ -442,12 +497,13 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         if (!interactive) return false
         val action = event.actionMasked
         val idx = event.actionIndex
+        val nowMs = SystemClock.uptimeMillis()
         var changed = false
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val id = event.getPointerId(idx)
-                changed = router.onPointerDown(id, event.getX(idx), event.getY(idx), resolvedControls)
+                changed = router.onPointerDown(id, event.getX(idx), event.getY(idx), resolvedControls, nowMs)
                 if (changed) touchState = router.currentState
             }
             MotionEvent.ACTION_MOVE -> {
@@ -459,13 +515,13 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                     }
                 }
                 if (anyBoundMoved) {
-                    changed = router.commitPointerMoves()
+                    changed = router.commitPointerMoves(nowMs)
                     if (changed) touchState = router.currentState
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = event.getPointerId(idx)
-                changed = router.onPointerUp(id)
+                changed = router.onPointerUp(id, nowMs)
                 if (changed) touchState = router.currentState
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -491,6 +547,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
             }
             invalidate()
         }
+        syncRouterTickSchedule(nowMs)
         return true
     }
 
@@ -527,6 +584,9 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 is ControlElement.Button -> drawButton(canvas, i, rc, el, layout)
                 is ControlElement.Trigger -> drawTrigger(canvas, i, rc, layout)
                 is ControlElement.Cluster -> drawCluster(canvas, i, rc, el, layout)
+                is ControlElement.ComboButton -> drawComboButton(canvas, i, rc, el)
+                is ControlElement.TurboButton -> drawTurboButton(canvas, i, rc, el)
+                is ControlElement.Touchpad -> drawTouchpad(canvas, i, rc, el)
             }
         }
 
@@ -1084,8 +1144,125 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         }
     }
 
+    private fun drawComboButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.ComboButton) {
+        val pressed = router.isControlActive(controlIndex)
+        val fill = if (pressed) fillPressedPaint else fillRestPaint
+        val labelColor = if (pressed) pressedLabelColor else restLabelColor
+        val minDim = minOf(rc.width, rc.height)
+
+        if (el.isRectangular) {
+            scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
+            val corner = minDim * 0.30f
+            canvas.drawRoundRect(scratchRect, corner, corner, fill)
+            canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
+        } else {
+            val r = minDim * 0.5f
+            canvas.drawCircle(rc.cx, rc.cy, r, fill)
+            canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
+        }
+
+        glyphDrawer.drawFittedText(
+            canvas, el.label, rc.cx, rc.cy - minDim * 0.08f,
+            minDim * 0.32f, rc.width * 0.82f, labelColor
+        )
+        badgeTextPaint.textSize = (minDim * 0.16f).coerceAtLeast(10f)
+        canvas.drawText("COMBO", rc.cx, rc.cy + minDim * 0.30f, badgeTextPaint)
+    }
+
+    private fun drawTurboButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.TurboButton) {
+        val held = router.isControlActive(controlIndex)
+        val pulseHigh = router.isTurboPulseHigh(controlIndex)
+        val fill = if (pulseHigh) fillPressedPaint else fillRestPaint
+        val labelColor = if (pulseHigh) pressedLabelColor else restLabelColor
+        val minDim = minOf(rc.width, rc.height)
+
+        if (el.isRectangular) {
+            scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
+            val corner = minDim * 0.30f
+            canvas.drawRoundRect(scratchRect, corner, corner, fill)
+            canvas.drawRoundRect(scratchRect, corner, corner, if (held) iconicStrokePaint.also { it.color = Color.rgb(138, 180, 248) } else strokePaint)
+        } else {
+            val r = minDim * 0.5f
+            canvas.drawCircle(rc.cx, rc.cy, r, fill)
+            canvas.drawCircle(rc.cx, rc.cy, r, if (held) iconicStrokePaint.also { it.color = Color.rgb(138, 180, 248) } else strokePaint)
+        }
+
+        glyphDrawer.drawFittedText(
+            canvas, el.label, rc.cx, rc.cy - minDim * 0.08f,
+            minDim * 0.32f, rc.width * 0.80f, labelColor
+        )
+        badgeTextPaint.textSize = (minDim * 0.16f).coerceAtLeast(10f)
+        val rateIdx = el.clampedRateHz().coerceIn(0, TURBO_RATE_STRINGS.lastIndex)
+        canvas.drawText(TURBO_RATE_STRINGS[rateIdx], rc.cx, rc.cy + minDim * 0.30f, badgeTextPaint)
+    }
+
+    private fun drawTouchpad(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.Touchpad) {
+        val touched = router.isControlActive(controlIndex)
+        val flashKind = router.getTouchpadFlashKind(controlIndex)
+        val left = rc.cx - rc.width * 0.5f
+        val top = rc.cy - rc.height * 0.5f
+        val right = rc.cx + rc.width * 0.5f
+        val bottom = rc.cy + rc.height * 0.5f
+        val corner = minOf(rc.width, rc.height) * 0.14f
+
+        scratchRect.set(left, top, right, bottom)
+        canvas.drawRoundRect(scratchRect, corner, corner, fillRestPaint)
+
+        // Subtle tactile dot pattern across the touchpad surface (zero allocations)
+        val cols = 5
+        val rows = 3
+        val dotR = (minOf(rc.width, rc.height) * 0.018f).coerceIn(1.5f, 4f)
+        for (r in 1..rows) {
+            val py = top + rc.height * (r.toFloat() / (rows + 1))
+            for (c in 1..cols) {
+                val px = left + rc.width * (c.toFloat() / (cols + 1))
+                canvas.drawCircle(px, py, dotR, touchpadDotPaint)
+            }
+        }
+
+        // Subtle visual feedback flash on active tap or swipe direction
+        when (flashKind) {
+            TouchRouter.TOUCHPAD_FLASH_TAP, TouchRouter.TOUCHPAD_FLASH_TWO_TAP -> {
+                scratchRect.set(left, top, right, bottom)
+                canvas.drawRoundRect(scratchRect, corner, corner, touchpadFlashPaint)
+            }
+            TouchRouter.TOUCHPAD_FLASH_UP -> {
+                scratchRect.set(left, top, right, top + rc.height * 0.34f)
+                canvas.drawRoundRect(scratchRect, corner, corner, touchpadFlashPaint)
+            }
+            TouchRouter.TOUCHPAD_FLASH_DOWN -> {
+                scratchRect.set(left, bottom - rc.height * 0.34f, right, bottom)
+                canvas.drawRoundRect(scratchRect, corner, corner, touchpadFlashPaint)
+            }
+            TouchRouter.TOUCHPAD_FLASH_LEFT -> {
+                scratchRect.set(left, top, left + rc.width * 0.34f, bottom)
+                canvas.drawRoundRect(scratchRect, corner, corner, touchpadFlashPaint)
+            }
+            TouchRouter.TOUCHPAD_FLASH_RIGHT -> {
+                scratchRect.set(right - rc.width * 0.34f, top, right, bottom)
+                canvas.drawRoundRect(scratchRect, corner, corner, touchpadFlashPaint)
+            }
+        }
+
+        scratchRect.set(left, top, right, bottom)
+        val borderPaint = if (touched || flashKind != TouchRouter.TOUCHPAD_FLASH_NONE) {
+            iconicStrokePaint.also { it.color = Color.rgb(138, 180, 248) }
+        } else {
+            strokePaint
+        }
+        canvas.drawRoundRect(scratchRect, corner, corner, borderPaint)
+
+        glyphDrawer.drawFittedText(
+            canvas, el.label, rc.cx, rc.cy,
+            minOf(rc.width, rc.height) * 0.22f,
+            rc.width * 0.78f,
+            if (flashKind != TouchRouter.TOUCHPAD_FLASH_NONE) pressedLabelColor else restLabelColor
+        )
+    }
+
     companion object {
-        // Pre-allocated lookup table so drawProgressiveReadout allocates zero Strings at 120 Hz
+        // Pre-allocated lookup tables so onDraw allocates zero Strings at 120 Hz
         private val RAW_TRIGGER_STRINGS = Array(256) { it.toString() }
+        private val TURBO_RATE_STRINGS = Array(21) { "${it}Hz" }
     }
 }

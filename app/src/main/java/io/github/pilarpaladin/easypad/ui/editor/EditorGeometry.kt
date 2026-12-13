@@ -70,6 +70,9 @@ object EditorGeometry {
         is ControlElement.Button -> !el.resolvesAsRectangular()
         is ControlElement.DpadButton -> false
         is ControlElement.Trigger -> false
+        is ControlElement.ComboButton -> !el.isRectangular
+        is ControlElement.TurboButton -> !el.isRectangular
+        is ControlElement.Touchpad -> false
     }
 
     /**
@@ -595,6 +598,9 @@ object EditorGeometry {
                 is ControlElement.Stick -> if (el.side == StickSide.LEFT) hasLS = true else hasRS = true
                 is ControlElement.Trigger -> if (el.side == TriggerSide.LEFT) hasLT = true else hasRT = true
                 is ControlElement.Dpad, is ControlElement.DpadButton -> hasDpad = true
+                is ControlElement.ComboButton -> el.effectiveButtons().forEach { present.add(it) }
+                is ControlElement.TurboButton -> present.add(el.button)
+                is ControlElement.Touchpad -> Unit
             }
         }
 
@@ -641,6 +647,9 @@ object EditorGeometry {
         is ControlElement.Button -> el.copy(cx = cx, cy = cy, width = width, height = height)
         is ControlElement.Trigger -> el.copy(cx = cx, cy = cy, width = width, height = height)
         is ControlElement.Cluster -> el.copy(cx = cx, cy = cy, width = width, height = height)
+        is ControlElement.ComboButton -> el.copy(cx = cx, cy = cy, width = width, height = height)
+        is ControlElement.TurboButton -> el.copy(cx = cx, cy = cy, width = width, height = height)
+        is ControlElement.Touchpad -> el.copy(cx = cx, cy = cy, width = width, height = height)
     }
 
     /** Factory methods for Pick-then-Place catalog controls & preset groups. */
@@ -694,6 +703,35 @@ object EditorGeometry {
             "share" -> ControlElement.Button("sh_$uid", 0.5f, 0.5f, 0.10f, 0.10f, GamepadButton.SHARE, "Share")
             "l3" -> ControlElement.Button("l3_$uid", 0.5f, 0.5f, 0.105f, 0.105f, GamepadButton.L3, "L3")
             "r3" -> ControlElement.Button("r3_$uid", 0.5f, 0.5f, 0.105f, 0.105f, GamepadButton.R3, "R3")
+            "combo_btn" -> ControlElement.ComboButton(
+                id = "combo_$uid",
+                cx = 0.5f,
+                cy = 0.5f,
+                width = 0.19f,
+                height = 0.11f,
+                buttons = ControlElement.ComboButton.DEFAULT_COMBO_BUTTONS,
+                label = "LB+RB",
+                isRectangular = true
+            )
+            "turbo_btn" -> ControlElement.TurboButton(
+                id = "turbo_$uid",
+                cx = 0.5f,
+                cy = 0.5f,
+                width = 0.135f,
+                height = 0.135f,
+                button = GamepadButton.SOUTH,
+                rateHz = ControlElement.TurboButton.DEFAULT_RATE_HZ,
+                label = "A ⚡",
+                isRectangular = false
+            )
+            "touchpad" -> ControlElement.Touchpad(
+                id = "tpad_$uid",
+                cx = 0.5f,
+                cy = 0.25f,
+                width = 0.34f,
+                height = 0.20f,
+                label = "Touchpad"
+            )
             else -> ControlElement.Button("btn_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.SOUTH, "A")
         }
     }
