@@ -22,6 +22,7 @@ import io.github.pilarpaladin.easypad.input.DynamicStickVisualState
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.ProgressiveTriggerVisualState
 import io.github.pilarpaladin.easypad.input.ResolvedControl
+import io.github.pilarpaladin.easypad.input.TiltSteeringMapper
 import io.github.pilarpaladin.easypad.input.TouchRouter
 import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ConsoleArtPack
@@ -34,6 +35,8 @@ import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HatDirection
 import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
+import io.github.pilarpaladin.easypad.model.TiltBlendMode
+import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.transport.GamepadTransport
 
@@ -44,6 +47,8 @@ fun GamepadSurface(
     haptics: LocalHapticsEngine?,
     gyroConfig: GyroConfig,
     gyroDelta: GyroAimMapper.GyroDelta,
+    tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
+    tiltSteerX: Float = 0f,
     resetNonce: Int = 0,
     interactive: Boolean = true,
     modifier: Modifier = Modifier
@@ -55,7 +60,7 @@ fun GamepadSurface(
             view.transport = transport
             view.haptics = haptics
             view.interactive = interactive
-            view.updateGyro(gyroConfig, gyroDelta)
+            view.updateMotion(gyroConfig, gyroDelta, tiltSteeringConfig, tiltSteerX)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
             }
@@ -83,6 +88,8 @@ private class GamepadView(context: Context) : View(context) {
     private var effectiveState: GamepadState = GamepadState.NEUTRAL
     private var gyroConfig: GyroConfig = GyroConfig()
     private var gyroDelta: GyroAimMapper.GyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+    private var tiltConfig: TiltSteeringConfig = TiltSteeringConfig()
+    private var tiltSteerX: Float = 0f
 
     // Pre-allocated paints & scratch rects for zero-allocation 120 Hz rendering
     private val bgPaint = Paint().apply { color = Color.rgb(18, 18, 22) }
@@ -177,12 +184,22 @@ private class GamepadView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun updateGyro(newConfig: GyroConfig, newDelta: GyroAimMapper.GyroDelta) {
-        val changed = gyroConfig != newConfig || gyroDelta != newDelta
-        gyroConfig = newConfig
-        gyroDelta = newDelta
+    fun updateMotion(
+        newGyroConfig: GyroConfig,
+        newGyroDelta: GyroAimMapper.GyroDelta,
+        newTiltConfig: TiltSteeringConfig,
+        newTiltSteerX: Float
+    ) {
+        val changed = gyroConfig != newGyroConfig ||
+            gyroDelta != newGyroDelta ||
+            tiltConfig != newTiltConfig ||
+            tiltSteerX != newTiltSteerX
+        gyroConfig = newGyroConfig
+        gyroDelta = newGyroDelta
+        tiltConfig = newTiltConfig
+        tiltSteerX = newTiltSteerX
         if (changed && interactive) {
-            val blended = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
+            val blended = applyMotionToState(touchState)
             if (blended != effectiveState) {
                 effectiveState = blended
                 transport?.submitState(effectiveState, 0L, false)
@@ -191,9 +208,19 @@ private class GamepadView(context: Context) : View(context) {
         }
     }
 
+    private fun applyMotionToState(baseState: GamepadState): GamepadState {
+        // Mutual exclusion safeguard: tilt steering and FPS rate gyro never fight over a stick
+        return if (tiltConfig.enabled) {
+            TiltSteeringMapper.blendIntoState(baseState, tiltSteerX, tiltConfig)
+        } else {
+            GyroAimMapper.blendIntoState(baseState, gyroDelta, gyroConfig)
+        }
+    }
+
     fun resetInputState() {
         touchState = router.reset()
         gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+        tiltSteerX = 0f
         effectiveState = GamepadState.NEUTRAL
         invalidate()
     }
@@ -383,7 +410,11 @@ private class GamepadView(context: Context) : View(context) {
 
         if (changed) {
             if (router.lastHidStateChanged || action == MotionEvent.ACTION_CANCEL) {
-                effectiveState = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
+                effectiveState = if (action == MotionEvent.ACTION_CANCEL) {
+                    GamepadState.NEUTRAL
+                } else {
+                    applyMotionToState(touchState)
+                }
                 // Transport-before-UI ordering
                 transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
             }
@@ -527,7 +558,12 @@ private class GamepadView(context: Context) : View(context) {
         val capR = r * 0.48f
         var ax = router.getControlStickX(controlIndex)
         var ay = router.getControlStickY(controlIndex)
-        if (gyroConfig.enabled && gyroConfig.targetStick == el.side) {
+        if (tiltConfig.enabled && tiltConfig.targetStick == el.side) {
+            ax = when (tiltConfig.blendMode) {
+                TiltBlendMode.OVERRIDE -> tiltSteerX.coerceIn(-1f, 1f)
+                TiltBlendMode.FINE_TUNE -> (ax + tiltSteerX).coerceIn(-1f, 1f)
+            }
+        } else if (gyroConfig.enabled && gyroConfig.targetStick == el.side) {
             ax = (ax + gyroDelta.x).coerceIn(-1f, 1f)
             ay = (ay + gyroDelta.y).coerceIn(-1f, 1f)
         }

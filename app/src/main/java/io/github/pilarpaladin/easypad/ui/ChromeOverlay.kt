@@ -60,6 +60,7 @@ import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
 import io.github.pilarpaladin.easypad.model.HapticsStrength
+import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
 import kotlinx.coroutines.launch
@@ -77,6 +78,9 @@ fun ChromeOverlay(
     onDismissCorruptNotice: (() -> Unit)? = null,
     gyroConfig: GyroConfig,
     isGyroAvailable: Boolean,
+    tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
+    isTiltAvailable: Boolean = false,
+    tiltSensorSource: String = "Unavailable",
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
     telemetrySummary: LatencyTelemetry.TelemetrySummary?,
@@ -90,6 +94,8 @@ fun ChromeOverlay(
     onDeleteLayout: ((GamepadLayout) -> Unit)? = null,
     onImportLayout: (() -> Unit)? = null,
     onGyroConfigChanged: (GyroConfig) -> Unit,
+    onTiltSteeringConfigChanged: (TiltSteeringConfig) -> Unit = {},
+    onRecenterTiltSteering: () -> Unit = {},
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
     onTestHapticPulse: (HapticsStrength) -> Unit,
     onMenuConfirmHaptic: () -> Unit,
@@ -229,7 +235,11 @@ fun ChromeOverlay(
                                 when (menuPage) {
                                     MenuPage.ROOT -> MenuRootContent(
                                         activeLayoutName = activeLayout.name,
-                                        gyroEnabled = gyroConfig.enabled && isGyroAvailable,
+                                        motionStatusLabel = when {
+                                            tiltSteeringConfig.enabled && isTiltAvailable -> "Tilt"
+                                            gyroConfig.enabled && isGyroAvailable -> "Gyro"
+                                            else -> "Off"
+                                        },
                                         hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable,
                                         onOpenPage = { menuPage = it },
                                         onQuitApp = {
@@ -272,7 +282,12 @@ fun ChromeOverlay(
                                     MenuPage.MOTION -> MotionSettingsPanel(
                                         config = gyroConfig,
                                         isHardwareAvailable = isGyroAvailable,
-                                        onConfigChanged = onGyroConfigChanged
+                                        tiltConfig = tiltSteeringConfig,
+                                        isTiltAvailable = isTiltAvailable,
+                                        tiltSensorSource = tiltSensorSource,
+                                        onConfigChanged = onGyroConfigChanged,
+                                        onTiltConfigChanged = onTiltSteeringConfigChanged,
+                                        onRecenterTilt = onRecenterTiltSteering
                                     )
                                     MenuPage.HAPTICS -> HapticsSettingsPanel(
                                         config = hapticsConfig,
@@ -383,14 +398,14 @@ private fun HoldToOpenPill(
 @Composable
 private fun MenuRootContent(
     activeLayoutName: String,
-    gyroEnabled: Boolean,
+    motionStatusLabel: String,
     hapticsEnabled: Boolean,
     onOpenPage: (MenuPage) -> Unit,
     onQuitApp: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
-        MenuNavRow("Motion", if (gyroEnabled) "On" else "Off") { onOpenPage(MenuPage.MOTION) }
+        MenuNavRow("Motion", motionStatusLabel) { onOpenPage(MenuPage.MOTION) }
         MenuNavRow("Haptics", if (hapticsEnabled) "On" else "Off") { onOpenPage(MenuPage.HAPTICS) }
         MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }
         MenuNavRow("Quit", "Disconnect & Exit", accentColor = Color(0xFF9AA0B0)) { onQuitApp() }
