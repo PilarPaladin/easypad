@@ -4,12 +4,12 @@
     android:height="96dp"
     android:viewportWidth="96"
     android:viewportHeight="96">
-    <!-- Illuminated North arm (rotated 0/90/180/270 deg on Canvas for cardinal illumination) -->
+    <!-- Strictly disjoint North wedge so diagonal presses never overlap or double-brighten -->
     <path
         android:fillColor="#22C55E"
         android:strokeColor="#86EFAC"
-        android:strokeWidth="2"
-        android:pathData="M37,11 L59,11 L59,39 L48,45 L37,39 Z" />
+        android:strokeWidth="1.8"
+        android:pathData="M37,11 L59,11 L59,35 L48,43 L37,35 Z" />
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M48,16 L54,25 L42,25 Z" />

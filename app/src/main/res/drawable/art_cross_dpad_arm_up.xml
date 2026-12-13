@@ -4,12 +4,12 @@
     android:height="96dp"
     android:viewportWidth="96"
     android:viewportHeight="96">
-    <!-- Illuminated North arm for classic cross D-Pad (tinted or drawn directly) -->
+    <!-- Strictly disjoint North wedge so diagonal presses never overlap or double-brighten -->
     <path
         android:fillColor="#38BDF8"
         android:strokeColor="#BAE6FD"
-        android:strokeWidth="2"
-        android:pathData="M36,9 L60,9 L60,39 L48,46 L36,39 Z" />
+        android:strokeWidth="1.8"
+        android:pathData="M36,9 L60,9 L60,34 L48,43 L36,34 Z" />
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M48,15 L54,25 L42,25 Z" />

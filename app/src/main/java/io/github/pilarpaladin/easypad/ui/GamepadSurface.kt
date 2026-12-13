@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
@@ -96,11 +97,24 @@ private class GamepadView(context: Context) : View(context) {
         strokeWidth = 2.5f
         pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
     }
-    private val shaftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 8f
-        strokeCap = Paint.Cap.ROUND
+    private val stickSocketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 8, 10, 14)
+        style = Paint.Style.FILL
     }
+    private val stickStemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(145, 16, 20, 28)
+        style = Paint.Style.FILL
+    }
+    private val stickShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(115, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    private val stickCapRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(55, 255, 255, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
+    private val dpadPressedPath = Path()
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(230, 24, 26, 34)
         style = Paint.Style.FILL
@@ -172,7 +186,6 @@ private class GamepadView(context: Context) : View(context) {
             Color.green(theme.strokeArgb),
             Color.blue(theme.strokeArgb)
         )
-        shaftPaint.color = theme.strokeArgb
         restLabelColor = VectorGlyphDrawer.contrastColorFor(theme.restFillArgb)
         pressedLabelColor = VectorGlyphDrawer.contrastColorFor(theme.pressedFillArgb)
         val pressedTint = Color.argb(
@@ -357,6 +370,30 @@ private class GamepadView(context: Context) : View(context) {
         )
     }
 
+    private fun drawStickStemAndShadow(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        capX: Float,
+        capY: Float,
+        wellRadius: Float,
+        capRadius: Float
+    ) {
+        // Subtle recessed socket ring at well center
+        canvas.drawCircle(centerX, centerY, wellRadius * 0.28f, stickSocketPaint)
+        // Tactile stem collar parallax cue between socket and puck (no raw debug tether line)
+        val stemX = centerX + (capX - centerX) * 0.42f
+        val stemY = centerY + (capY - centerY) * 0.42f
+        canvas.drawCircle(stemX, stemY, capRadius * 0.56f, stickStemPaint)
+        // Soft drop shadow beneath the floating thumbstick puck
+        canvas.drawCircle(
+            capX + (capX - centerX) * 0.08f,
+            capY + (capY - centerY) * 0.08f + capRadius * 0.12f,
+            capRadius * 1.04f,
+            stickShadowPaint
+        )
+    }
+
     private fun drawActiveDynamicStick(
         canvas: Canvas,
         state: DynamicStickVisualState,
@@ -365,6 +402,7 @@ private class GamepadView(context: Context) : View(context) {
     ) {
         if (!state.active) return
         val r = state.throwRadiusPx
+        val capR = r * 0.48f
         val useArt = layout.usesConsoleArt()
         val pack = layout.effectiveArtPack()
         if (useArt) {
@@ -373,8 +411,7 @@ private class GamepadView(context: Context) : View(context) {
             if (wellBmp != null && capBmp != null) {
                 scratchRect.set(state.anchorX - r, state.anchorY - r, state.anchorX + r, state.anchorY + r)
                 canvas.drawBitmap(wellBmp, null, scratchRect, bitmapPaint)
-                canvas.drawLine(state.anchorX, state.anchorY, state.capX, state.capY, shaftPaint)
-                val capR = r * 0.46f
+                drawStickStemAndShadow(canvas, state.anchorX, state.anchorY, state.capX, state.capY, r, capR)
                 scratchRect.set(state.capX - capR, state.capY - capR, state.capX + capR, state.capY + capR)
                 canvas.drawBitmap(capBmp, null, scratchRect, pressedBitmapPaint)
                 return
@@ -382,9 +419,10 @@ private class GamepadView(context: Context) : View(context) {
         }
         canvas.drawCircle(state.anchorX, state.anchorY, r, fillRestPaint)
         canvas.drawCircle(state.anchorX, state.anchorY, r, strokePaint)
-        canvas.drawLine(state.anchorX, state.anchorY, state.capX, state.capY, shaftPaint)
-        canvas.drawCircle(state.capX, state.capY, r * 0.44f, fillPressedPaint)
-        canvas.drawCircle(state.capX, state.capY, r * 0.28f, strokePaint)
+        drawStickStemAndShadow(canvas, state.anchorX, state.anchorY, state.capX, state.capY, r, capR)
+        canvas.drawCircle(state.capX, state.capY, capR, fillPressedPaint)
+        canvas.drawCircle(state.capX, state.capY, capR, strokePaint)
+        canvas.drawCircle(state.capX, state.capY, capR * 0.64f, stickCapRimPaint)
     }
 
     private fun drawFixedStick(
@@ -395,14 +433,15 @@ private class GamepadView(context: Context) : View(context) {
         layout: GamepadLayout
     ) {
         val r = minOf(rc.width, rc.height) * 0.5f
+        val capR = r * 0.48f
         var ax = router.getControlStickX(controlIndex)
         var ay = router.getControlStickY(controlIndex)
         if (gyroConfig.enabled && gyroConfig.targetStick == el.side) {
             ax = (ax + gyroDelta.x).coerceIn(-1f, 1f)
             ay = (ay + gyroDelta.y).coerceIn(-1f, 1f)
         }
-        val capX = rc.cx + ax * r * 0.65f
-        val capY = rc.cy + ay * r * 0.65f
+        val capX = rc.cx + ax * r * 0.62f
+        val capY = rc.cy + ay * r * 0.62f
         val active = router.isControlActive(controlIndex) || ax != 0f || ay != 0f
 
         if (layout.usesConsoleArt()) {
@@ -412,10 +451,7 @@ private class GamepadView(context: Context) : View(context) {
             if (wellBmp != null && capBmp != null) {
                 scratchRect.set(rc.cx - r, rc.cy - r, rc.cx + r, rc.cy + r)
                 canvas.drawBitmap(wellBmp, null, scratchRect, bitmapPaint)
-                if (ax != 0f || ay != 0f) {
-                    canvas.drawLine(rc.cx, rc.cy, capX, capY, shaftPaint)
-                }
-                val capR = r * 0.48f
+                drawStickStemAndShadow(canvas, rc.cx, rc.cy, capX, capY, r, capR)
                 scratchRect.set(capX - capR, capY - capR, capX + capR, capY + capR)
                 canvas.drawBitmap(capBmp, null, scratchRect, if (active) pressedBitmapPaint else bitmapPaint)
                 return
@@ -424,14 +460,12 @@ private class GamepadView(context: Context) : View(context) {
 
         canvas.drawCircle(rc.cx, rc.cy, r, fillRestPaint)
         canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
-        if (ax != 0f || ay != 0f) {
-            canvas.drawLine(rc.cx, rc.cy, capX, capY, shaftPaint)
-        }
+        drawStickStemAndShadow(canvas, rc.cx, rc.cy, capX, capY, r, capR)
         val capPaint = if (active) fillPressedPaint else fillRestPaint
-        canvas.drawCircle(capX, capY, r * 0.44f, capPaint)
-        canvas.drawCircle(capX, capY, r * 0.44f, strokePaint)
-        // Concentric inner cap ring for tactile thumbstick depth
-        canvas.drawCircle(capX, capY, r * 0.26f, strokePaint)
+        canvas.drawCircle(capX, capY, capR, capPaint)
+        canvas.drawCircle(capX, capY, capR, strokePaint)
+        // Concentric inner dish ring for tactile thumbstick depth
+        canvas.drawCircle(capX, capY, capR * 0.62f, if (active) stickCapRimPaint else strokePaint)
     }
 
     private fun drawDpad(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, layout: GamepadLayout) {
@@ -460,13 +494,22 @@ private class GamepadView(context: Context) : View(context) {
         }
 
         val arm = r * 0.36f
-        canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillRestPaint)
-        canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy + r, 12f, 12f, fillRestPaint)
+        val corner = 12f
+        // Render resting cross as a single unified path so the center hub never double-blends
+        dpadPressedPath.reset()
+        dpadPressedPath.addRoundRect(rc.cx - r, rc.cy - arm, rc.cx + r, rc.cy + arm, corner, corner, Path.Direction.CW)
+        dpadPressedPath.addRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy + r, corner, corner, Path.Direction.CW)
+        canvas.drawPath(dpadPressedPath, fillRestPaint)
 
-        if (northActive) canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy, 12f, 12f, fillPressedPaint)
-        if (southActive) canvas.drawRoundRect(rc.cx - arm, rc.cy, rc.cx + arm, rc.cy + r, 12f, 12f, fillPressedPaint)
-        if (westActive) canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx, rc.cy + arm, 12f, 12f, fillPressedPaint)
-        if (eastActive) canvas.drawRoundRect(rc.cx, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillPressedPaint)
+        // Render all active cardinal arms in ONE unified path draw so diagonals never stack or double-brighten
+        if (northActive || southActive || westActive || eastActive) {
+            dpadPressedPath.reset()
+            if (northActive) dpadPressedPath.addRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy, corner, corner, Path.Direction.CW)
+            if (southActive) dpadPressedPath.addRoundRect(rc.cx - arm, rc.cy, rc.cx + arm, rc.cy + r, corner, corner, Path.Direction.CW)
+            if (westActive) dpadPressedPath.addRoundRect(rc.cx - r, rc.cy - arm, rc.cx, rc.cy + arm, corner, corner, Path.Direction.CW)
+            if (eastActive) dpadPressedPath.addRoundRect(rc.cx, rc.cy - arm, rc.cx + r, rc.cy + arm, corner, corner, Path.Direction.CW)
+            canvas.drawPath(dpadPressedPath, fillPressedPaint)
+        }
 
         canvas.drawCircle(rc.cx, rc.cy, r * 0.20f, strokePaint)
 

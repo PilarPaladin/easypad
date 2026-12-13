@@ -78,8 +78,8 @@ class BuiltInPresetsTest {
     @Test
     fun everyPresetHasZeroControlOverlapsAndFitsInsideViewportAcrossAspectRatios() {
         val viewports = listOf(
+            2340f to 1080f, // 19.5:9 Galaxy S23+ landscape
             1920f to 1080f, // 16:9 standard phone/display
-            2400f to 1080f, // 20:9 modern tall phone
             1600f to 1200f  // 4:3 tablet
         )
 
@@ -109,6 +109,11 @@ class BuiltInPresetsTest {
                     }
                 }
             }
+            // Verify generous full-screen sizing (sticks >= 0.27, face cluster >= 0.33 of layout unit)
+            val ls = preset.controls.filterIsInstance<ControlElement.Stick>().first { it.side == StickSide.LEFT }
+            val face = preset.controls.filterIsInstance<ControlElement.Cluster>().first { it.id == "face_cluster" }
+            assertTrue("${preset.name} left stick should be generously sized (>= 0.27), was ${ls.width}", ls.width >= 0.27f)
+            assertTrue("${preset.name} face cluster should be generously sized (>= 0.33), was ${face.width}", face.width >= 0.33f)
         }
     }
 

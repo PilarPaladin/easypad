@@ -4,12 +4,12 @@
     android:height="96dp"
     android:viewportWidth="96"
     android:viewportHeight="96">
-    <!-- Illuminated North petal (rotated 0/90/180/270 deg on Canvas) -->
+    <!-- Strictly disjoint North petal so diagonal presses never overlap or double-brighten -->
     <path
         android:fillColor="#2E6DB4"
         android:strokeColor="#93C5FD"
-        android:strokeWidth="2.2"
-        android:pathData="M37,11 L59,11 C61,11 62,13 62,16 L62,33 L48,44 L34,33 L34,16 C34,13 35,11 37,11 Z" />
+        android:strokeWidth="1.8"
+        android:pathData="M37,11 L59,11 C61,11 62,13 62,16 L62,31 L48,42 L34,31 L34,16 C34,13 35,11 37,11 Z" />
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M48,18 L53,26 L43,26 Z" />
