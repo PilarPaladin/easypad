@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var hidService by mutableStateOf<BluetoothHidService?>(null)
     private var activeLayout by mutableStateOf(BuiltInPresets.XBOX)
     private var editingLayout by mutableStateOf<GamepadLayout?>(null)
+    private var pendingExportLayout: GamepadLayout? = null
     private var gyroConfig by mutableStateOf(GyroConfig())
     private var hapticsConfig by mutableStateOf(HapticsConfig())
     private var editorGridSnap by mutableStateOf(true)
@@ -109,7 +110,8 @@ class MainActivity : ComponentActivity() {
     private val exportLayoutLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        val layoutToExport = editingLayout ?: activeLayout
+        val layoutToExport = pendingExportLayout ?: editingLayout ?: activeLayout
+        pendingExportLayout = null
         if (uri != null) {
             runCatching {
                 val json = layoutRepository.exportLayoutJson(layoutToExport)
@@ -235,6 +237,7 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { appPreferences.setEditorGridSnap(snap) }
                             },
                             onExportLayout = {
+                                pendingExportLayout = draft
                                 val safeName = draft.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "easypad_layout" }
                                 exportLayoutLauncher.launch("$safeName.json")
                             },
@@ -277,19 +280,46 @@ class MainActivity : ComponentActivity() {
                                 service?.flushNeutral()
                                 scope.launch { appPreferences.setActiveLayoutId(blank.id) }
                             },
-                            onDuplicateLayout = { source ->
+                            onDuplicateLayout = { source, openEditor ->
                                 val copy = layoutRepository.duplicateLayout(source)
-                                activeLayout = copy
-                                editingLayout = copy
-                                surfaceResetNonce++
-                                service?.flushNeutral()
-                                scope.launch { appPreferences.setActiveLayoutId(copy.id) }
+                                if (openEditor) {
+                                    activeLayout = copy
+                                    editingLayout = copy
+                                    surfaceResetNonce++
+                                    service?.flushNeutral()
+                                    scope.launch { appPreferences.setActiveLayoutId(copy.id) }
+                                } else {
+                                    Toast.makeText(this@MainActivity, "Created \"${copy.name}\"", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             onEditLayout = { target ->
                                 if (!target.isBuiltIn) {
+                                    activeLayout = target
                                     editingLayout = target
                                     surfaceResetNonce++
                                     service?.flushNeutral()
+                                    scope.launch { appPreferences.setActiveLayoutId(target.id) }
+                                }
+                            },
+                            onRenameLayout = { target, newName ->
+                                val renamed = layoutRepository.renameUserLayout(target.id, newName)
+                                if (renamed != null && activeLayout.id == target.id) {
+                                    activeLayout = renamed
+                                }
+                            },
+                            onExportLayout = { target ->
+                                pendingExportLayout = target
+                                val safeName = target.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "easypad_layout" }
+                                exportLayoutLauncher.launch("$safeName.json")
+                            },
+                            onDeleteLayout = { target ->
+                                if (layoutRepository.deleteUserLayout(target.id)) {
+                                    if (activeLayout.id == target.id) {
+                                        activeLayout = BuiltInPresets.XBOX
+                                        surfaceResetNonce++
+                                        service?.flushNeutral()
+                                        scope.launch { appPreferences.setActiveLayoutId(BuiltInPresets.XBOX.id) }
+                                    }
                                 }
                             },
                             onImportLayout = {

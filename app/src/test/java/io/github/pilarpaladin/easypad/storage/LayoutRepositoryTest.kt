@@ -144,4 +144,32 @@ class LayoutRepositoryTest {
         assertEquals(io.github.pilarpaladin.easypad.model.StickAnchorMode.STATIONARY, stick.anchorMode)
         assertEquals(0.12f, stick.effectiveDeadzone(), 0.001f)
     }
+
+    @Test
+    fun duplicateAutoNumberingAndDirectRenameWorkCleanly() {
+        val storeFile = File(tempFolder.root, "layouts_v1.json")
+        val repo = LayoutRepository(storeFile)
+        try {
+            val copy1 = repo.duplicateLayout(BuiltInPresets.XBOX)
+            assertEquals("Xbox Copy", copy1.name)
+
+            val copy2 = repo.duplicateLayout(BuiltInPresets.XBOX)
+            assertEquals("Xbox Copy 2", copy2.name)
+
+            // Duplicating an existing copy strips trailing "Copy N" instead of producing "Xbox Copy 2 Copy"
+            val copy3 = repo.duplicateLayout(copy2)
+            assertEquals("Xbox Copy 3", copy3.name)
+
+            // Direct rename persists and refuses blank names
+            assertNull(repo.renameUserLayout(copy2.id, "   "))
+            val renamed = repo.renameUserLayout(copy2.id, "Tournament Pad")
+            assertEquals("Tournament Pad", renamed?.name)
+            assertEquals("Tournament Pad", repo.findById(copy2.id)?.name)
+
+            // Built-in preset cannot be renamed
+            assertNull(repo.renameUserLayout(BuiltInPresets.XBOX.id, "Hacked"))
+        } finally {
+            repo.close()
+        }
+    }
 }

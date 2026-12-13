@@ -149,14 +149,24 @@ class LayoutRepository(
     }
 
     fun duplicateLayout(source: GamepadLayout): GamepadLayout {
+        val existingNames = _userLayouts.value.map { it.name } + BuiltInPresets.ALL.map { it.name }
+        val copyName = nextDuplicateName(source.name, existingNames)
         val copy = source.copy(
             id = "user_${UUID.randomUUID()}",
-            name = "${source.name} Copy",
+            name = copyName,
             isBuiltIn = false,
             opacity = source.clampedOpacity()
         )
         upsertUserLayout(copy)
         return copy
+    }
+
+    fun renameUserLayout(layoutId: String, newName: String): GamepadLayout? {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return null
+        val target = _userLayouts.value.firstOrNull { it.id == layoutId } ?: return null
+        val updated = target.copy(name = trimmed)
+        return if (upsertUserLayout(updated)) updated else null
     }
 
     fun upsertUserLayout(layout: GamepadLayout): Boolean {
@@ -235,5 +245,25 @@ class LayoutRepository(
 
     fun close() {
         writerExecutor.shutdown()
+    }
+
+    companion object {
+        private val COPY_SUFFIX_REGEX = Regex("""\s+Copy(?:\s+\d+)?$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Generates clean auto-numbered duplicate names:
+         * "Xbox" -> "Xbox Copy" -> "Xbox Copy 2" -> "Xbox Copy 3", etc.
+         */
+        fun nextDuplicateName(sourceName: String, existingNames: Collection<String>): String {
+            val base = sourceName.trim().replace(COPY_SUFFIX_REGEX, "").ifEmpty { "Layout" }
+            val existingLower = existingNames.mapTo(HashSet()) { it.trim().lowercase() }
+            val firstCandidate = "$base Copy"
+            if (firstCandidate.lowercase() !in existingLower) return firstCandidate
+            var n = 2
+            while ("$base Copy $n".lowercase() in existingLower) {
+                n++
+            }
+            return "$base Copy $n"
+        }
     }
 }

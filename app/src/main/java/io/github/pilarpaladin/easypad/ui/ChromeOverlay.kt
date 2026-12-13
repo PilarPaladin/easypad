@@ -28,7 +28,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,8 +83,11 @@ fun ChromeOverlay(
     appVersionName: String,
     onSelectLayout: (GamepadLayout) -> Unit,
     onCreateBlankLayout: (() -> Unit)? = null,
-    onDuplicateLayout: ((GamepadLayout) -> Unit)? = null,
+    onDuplicateLayout: ((GamepadLayout, Boolean) -> Unit)? = null,
     onEditLayout: ((GamepadLayout) -> Unit)? = null,
+    onRenameLayout: ((GamepadLayout, String) -> Unit)? = null,
+    onExportLayout: ((GamepadLayout) -> Unit)? = null,
+    onDeleteLayout: ((GamepadLayout) -> Unit)? = null,
     onImportLayout: (() -> Unit)? = null,
     onGyroConfigChanged: (GyroConfig) -> Unit,
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
@@ -245,9 +253,9 @@ fun ChromeOverlay(
                                             }
                                         },
                                         onDuplicateLayout = onDuplicateLayout?.let { cb ->
-                                            { layout ->
-                                                activePanel = ActivePanel.NONE
-                                                cb(layout)
+                                            { layout, openEditor ->
+                                                if (openEditor) activePanel = ActivePanel.NONE
+                                                cb(layout, openEditor)
                                             }
                                         },
                                         onEditLayout = onEditLayout?.let { cb ->
@@ -256,6 +264,9 @@ fun ChromeOverlay(
                                                 cb(layout)
                                             }
                                         },
+                                        onRenameLayout = onRenameLayout,
+                                        onExportLayout = onExportLayout,
+                                        onDeleteLayout = onDeleteLayout,
                                         onImportLayout = onImportLayout
                                     )
                                     MenuPage.MOTION -> MotionSettingsPanel(
@@ -416,10 +427,16 @@ private fun LayoutMenuPage(
     onDismissCorruptNotice: (() -> Unit)?,
     onSelectLayout: (GamepadLayout) -> Unit,
     onCreateBlankLayout: (() -> Unit)?,
-    onDuplicateLayout: ((GamepadLayout) -> Unit)?,
+    onDuplicateLayout: ((GamepadLayout, Boolean) -> Unit)?,
     onEditLayout: ((GamepadLayout) -> Unit)?,
+    onRenameLayout: ((GamepadLayout, String) -> Unit)?,
+    onExportLayout: ((GamepadLayout) -> Unit)?,
+    onDeleteLayout: ((GamepadLayout) -> Unit)?,
     onImportLayout: (() -> Unit)?
 ) {
+    var renamingTarget by remember { mutableStateOf<GamepadLayout?>(null) }
+    var deletingTarget by remember { mutableStateOf<GamepadLayout?>(null) }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (corruptFileNotice != null) {
             Row(
@@ -472,7 +489,7 @@ private fun LayoutMenuPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xFF23262F))
-                            .clickable { onDuplicateLayout(activeLayout) }
+                            .clickable { onDuplicateLayout(activeLayout, true) }
                             .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -512,18 +529,57 @@ private fun LayoutMenuPage(
             Text("Custom Layouts", color = Color(0xFF9AA0B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             userLayouts.forEach { custom ->
                 val selected = custom.id == activeLayout.id
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) Color(0xFF2D3548) else Color(0xFF23262F))
+                        .background(if (selected) Color(0xFF2B3447) else Color(0xFF23262F))
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) Color(0xFF4C6899) else Color(0xFF313542),
+                            shape = RoundedCornerShape(8.dp)
+                        )
                         .clickable { onSelectLayout(custom) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(custom.name, color = Color.White, fontSize = 14.sp)
-                    if (selected) Text("Active", color = Color(0xFF8AB4F8), fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(custom.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            LayoutBadge("Custom", Color(0xFF1E3A5F), Color(0xFF93C5FD))
+                        }
+                        if (selected) Text("Active", color = Color(0xFF8AB4F8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    // Direct layout management quick actions (no editor entry required)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (onEditLayout != null) {
+                            LayoutRowActionChip("Edit", Modifier.weight(1f)) { onEditLayout(custom) }
+                        }
+                        if (onRenameLayout != null) {
+                            LayoutRowActionChip("Rename", Modifier.weight(1f)) { renamingTarget = custom }
+                        }
+                        if (onDuplicateLayout != null) {
+                            LayoutRowActionChip("Copy", Modifier.weight(1f)) { onDuplicateLayout(custom, false) }
+                        }
+                        if (onExportLayout != null) {
+                            LayoutRowActionChip("Export", Modifier.weight(1f)) { onExportLayout(custom) }
+                        }
+                        if (onDeleteLayout != null) {
+                            LayoutRowActionChip("Delete", Modifier.weight(1f)) { deletingTarget = custom }
+                        }
+                    }
                 }
             }
         }
@@ -535,18 +591,123 @@ private fun LayoutMenuPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) Color(0xFF2D3548) else Color(0xFF23262F))
+                    .background(if (selected) Color(0xFF282E3D) else Color(0xFF1F222A))
+                    .border(
+                        width = 1.dp,
+                        color = if (selected) Color(0xFF425270) else Color(0xFF2A2E39),
+                        shape = RoundedCornerShape(8.dp)
+                    )
                     .clickable { onSelectLayout(preset) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(preset.name, color = Color.White, fontSize = 14.sp)
-                if (selected) {
-                    Text("Active", color = Color(0xFF8AB4F8), fontSize = 12.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(preset.name, color = Color.White, fontSize = 13.sp, maxLines = 1)
+                    LayoutBadge("Built-in", Color(0xFF2A2D38), Color(0xFF9AA0B0))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (selected) {
+                        Text("Active", color = Color(0xFF8AB4F8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (onDuplicateLayout != null) {
+                        Text(
+                            text = "Copy",
+                            color = Color(0xFF8AB4F8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF282D3A))
+                                .clickable { onDuplicateLayout(preset, true) }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    renamingTarget?.let { target ->
+        var draftName by remember(target.id, target.name) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renamingTarget = null },
+            title = { Text("Rename Layout") },
+            text = {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    singleLine = true,
+                    label = { Text("Layout Name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = draftName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onRenameLayout?.invoke(target, trimmed)
+                    }
+                    renamingTarget = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deletingTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingTarget = null },
+            title = { Text("Delete \"${target.name}\"?") },
+            text = { Text("This permanently deletes this custom layout. Built-in presets are never affected.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                    onClick = {
+                        deletingTarget = null
+                        onDeleteLayout?.invoke(target)
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LayoutBadge(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    ) {
+        Text(text, color = fg, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun LayoutRowActionChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF1B1E26))
+            .border(1.dp, Color(0xFF343948), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Color(0xFFC7D2FE), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
