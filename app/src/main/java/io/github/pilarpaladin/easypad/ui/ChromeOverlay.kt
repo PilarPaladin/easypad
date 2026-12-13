@@ -64,7 +64,7 @@ import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
-import io.github.pilarpaladin.easypad.model.HapticsStrength
+import io.github.pilarpaladin.easypad.model.HapticsProfile
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
 import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
@@ -95,6 +95,8 @@ fun ChromeOverlay(
     stickCurveConfig: StickCurveConfig = StickCurveConfig(),
     triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
+    overlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY,
+    exitLockEnabled: Boolean = false,
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
     telemetrySummary: LatencyTelemetry.TelemetrySummary?,
@@ -114,8 +116,10 @@ fun ChromeOverlay(
     onStickCurveConfigChanged: (StickCurveConfig) -> Unit = {},
     onTriggerProfileConfigChanged: (TriggerProfileConfig) -> Unit = {},
     onVolumeButtonConfigChanged: (VolumeButtonConfig) -> Unit = {},
+    onOverlayOpacityChanged: (Float) -> Unit = {},
+    onExitLockChanged: (Boolean) -> Unit = {},
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
-    onTestHapticPulse: (HapticsStrength) -> Unit,
+    onTestHapticProfile: (HapticsProfile) -> Unit,
     onMenuConfirmHaptic: () -> Unit,
     onOpenGitHub: () -> Unit,
     onQuitApp: () -> Unit,
@@ -259,7 +263,7 @@ fun ChromeOverlay(
                                             gyroEnabled = gyroConfig.enabled && isGyroAvailable,
                                             shakeEnabled = shakeActionConfig.enabled && isShakeAvailable,
                                             volumeEnabled = volumeButtonConfig.enabled,
-                                            hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable
+                                            hapticsEnabled = hapticsConfig.effectiveProfile() != HapticsProfile.OFF && isVibratorAvailable
                                         ),
                                         onOpenProfiles = { activePanel = ActivePanel.PROFILES },
                                         onOpenFeatures = { activePanel = ActivePanel.FEATURES },
@@ -328,6 +332,8 @@ fun ChromeOverlay(
                 stickCurveConfig = stickCurveConfig,
                 triggerProfileConfig = triggerProfileConfig,
                 volumeButtonConfig = volumeButtonConfig,
+                overlayOpacity = overlayOpacity,
+                exitLockEnabled = exitLockEnabled,
                 hapticsConfig = hapticsConfig,
                 isVibratorAvailable = isVibratorAvailable,
                 onGyroConfigChanged = onGyroConfigChanged,
@@ -337,8 +343,10 @@ fun ChromeOverlay(
                 onStickCurveConfigChanged = onStickCurveConfigChanged,
                 onTriggerProfileConfigChanged = onTriggerProfileConfigChanged,
                 onVolumeButtonConfigChanged = onVolumeButtonConfigChanged,
+                onOverlayOpacityChanged = onOverlayOpacityChanged,
+                onExitLockChanged = onExitLockChanged,
                 onHapticsConfigChanged = onHapticsConfigChanged,
-                onTestHapticPulse = onTestHapticPulse,
+                onTestHapticProfile = onTestHapticProfile,
                 onDismiss = { activePanel = ActivePanel.NONE }
             )
             ActivePanel.PROFILES -> ProfilesSheet(

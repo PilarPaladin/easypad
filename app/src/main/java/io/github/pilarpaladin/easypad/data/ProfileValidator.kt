@@ -142,9 +142,9 @@ object ProfileValidator {
 
         val sanitizedOpacity = clampFinite(
             value = profile.overlayOpacity,
-            min = GamepadLayout.MIN_OPACITY,
-            max = GamepadLayout.MAX_OPACITY,
-            fallback = GamepadLayout.MAX_OPACITY
+            min = GamepadProfile.MIN_OVERLAY_OPACITY,
+            max = GamepadProfile.MAX_OVERLAY_OPACITY,
+            fallback = GamepadProfile.MAX_OVERLAY_OPACITY
         )
 
         val safeId = profile.id.trim().ifEmpty { newProfileId() }

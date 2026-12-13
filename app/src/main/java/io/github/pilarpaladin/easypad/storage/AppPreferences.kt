@@ -13,6 +13,7 @@ import io.github.pilarpaladin.easypad.data.ProfileStoreState
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
+import io.github.pilarpaladin.easypad.model.HapticsProfile
 import io.github.pilarpaladin.easypad.model.HapticsStrength
 import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TiltBlendMode
@@ -59,7 +60,9 @@ class AppPreferences(private val context: Context) {
     private val keyVolumeDownTarget = stringPreferencesKey("volume_down_target")
     private val keyHapticsEnabled = booleanPreferencesKey("haptics_enabled")
     private val keyHapticsStrength = stringPreferencesKey("haptics_strength")
+    private val keyHapticsProfile = stringPreferencesKey("haptics_profile")
     private val keyHapticsAnalogTicks = booleanPreferencesKey("haptics_analog_ticks")
+    private val keyHapticsTriggerShakeTicks = booleanPreferencesKey("haptics_trigger_shake_ticks")
     private val keyEditorGridSnap = booleanPreferencesKey("editor_grid_snap")
     private val keyProfilesStoreJson = stringPreferencesKey("profiles_store_json_v1")
     private val keyActiveProfileId = stringPreferencesKey("active_profile_id_v1")
@@ -77,6 +80,19 @@ class AppPreferences(private val context: Context) {
         val strength = runCatching {
             HapticsStrength.valueOf(prefs[keyHapticsStrength] ?: HapticsStrength.MEDIUM.name)
         }.getOrDefault(HapticsStrength.MEDIUM)
+        val rawHapticsEnabled = prefs[keyHapticsEnabled] ?: true
+        val hapticsProfile = runCatching {
+            val savedProfileName = prefs[keyHapticsProfile]
+            if (savedProfileName != null) {
+                HapticsProfile.valueOf(savedProfileName)
+            } else if (!rawHapticsEnabled) {
+                HapticsProfile.OFF
+            } else if (strength == HapticsStrength.STRONG) {
+                HapticsProfile.HEAVY_THUD
+            } else {
+                HapticsProfile.CRISP_CLICK
+            }
+        }.getOrDefault(if (rawHapticsEnabled) HapticsProfile.CRISP_CLICK else HapticsProfile.OFF)
         val volUpTarget = runCatching {
             VolumeButtonTarget.valueOf(prefs[keyVolumeUpTarget] ?: VolumeButtonTarget.NONE.name)
         }.getOrDefault(VolumeButtonTarget.NONE)
@@ -128,9 +144,11 @@ class AppPreferences(private val context: Context) {
                 volumeDownTarget = volDownTarget
             ),
             hapticsConfig = HapticsConfig(
-                enabled = prefs[keyHapticsEnabled] ?: true,
+                enabled = rawHapticsEnabled && hapticsProfile != HapticsProfile.OFF,
                 strength = strength,
-                analogRimAndTriggerTicks = prefs[keyHapticsAnalogTicks] ?: true
+                analogRimAndTriggerTicks = prefs[keyHapticsAnalogTicks] ?: true,
+                profile = hapticsProfile,
+                triggerFullAndShakeTicks = prefs[keyHapticsTriggerShakeTicks] ?: true
             ),
             editorGridSnap = prefs[keyEditorGridSnap] ?: true,
             profileStoreState = decodedProfileStore
@@ -231,9 +249,11 @@ class AppPreferences(private val context: Context) {
             prefs[keyVolumeUpTarget] = vol.volumeUpTarget.name
             prefs[keyVolumeDownTarget] = vol.volumeDownTarget.name
 
-            prefs[keyHapticsEnabled] = haptics.enabled
+            prefs[keyHapticsEnabled] = haptics.enabled && haptics.profile != HapticsProfile.OFF
             prefs[keyHapticsStrength] = haptics.strength.name
+            prefs[keyHapticsProfile] = haptics.effectiveProfile().name
             prefs[keyHapticsAnalogTicks] = haptics.analogRimAndTriggerTicks
+            prefs[keyHapticsTriggerShakeTicks] = haptics.triggerFullAndShakeTicks
         }
     }
 }

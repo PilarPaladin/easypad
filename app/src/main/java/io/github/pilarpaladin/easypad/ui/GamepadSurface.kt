@@ -18,6 +18,7 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.pilarpaladin.easypad.data.GamepadProfile
 import io.github.pilarpaladin.easypad.data.StickCurveConfig
 import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
@@ -58,6 +59,7 @@ fun GamepadSurface(
     tiltSteerX: Float = 0f,
     stickCurveConfig: StickCurveConfig = StickCurveConfig(),
     triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
+    overlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY,
     hardwareInputBridge: HardwareInputBridge? = null,
     resetNonce: Int = 0,
     interactive: Boolean = true,
@@ -72,6 +74,7 @@ fun GamepadSurface(
             view.interactive = interactive
             view.bindHardwareInputBridge(hardwareInputBridge)
             view.updateInputTuning(stickCurveConfig, triggerProfileConfig)
+            view.updateDisplayOpacity(overlayOpacity)
             view.updateMotion(gyroConfig, gyroDelta, tiltSteeringConfig, tiltSteerX)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
@@ -94,6 +97,8 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
             if (!value) {
                 removeCallbacks(routerTickRunnable)
             }
+            // Restoring 100% opacity when an overlay opens (or dimming back on close) needs immediate redraw
+            invalidate()
         }
     var gamepadLayout: GamepadLayout? = null
         private set
@@ -114,6 +119,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     private var tiltSteerX: Float = 0f
     private var stickCurveConfig: StickCurveConfig = StickCurveConfig()
     private var triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig()
+    private var profileOverlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY
     private var hardwareInputBridge: HardwareInputBridge? = null
     private var hardwareInputMask: Int = 0
 
@@ -251,6 +257,14 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
             if (isPressEdge) {
                 haptics?.playDigitalPress()
             }
+            invalidate()
+        }
+    }
+
+    fun updateDisplayOpacity(newOpacity: Float) {
+        val clamped = newOpacity.coerceIn(GamepadProfile.MIN_OVERLAY_OPACITY, GamepadProfile.MAX_OVERLAY_OPACITY)
+        if (profileOverlayOpacity != clamped) {
+            profileOverlayOpacity = clamped
             invalidate()
         }
     }
@@ -540,7 +554,9 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 // Transport-before-UI ordering
                 transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
             }
-            if (router.lastTriggeredDigitalHaptic) {
+            if (router.lastTriggeredFullTriggerHaptic) {
+                haptics?.playTriggerFullTick()
+            } else if (router.lastTriggeredDigitalHaptic) {
                 haptics?.playDigitalPress()
             } else if (router.lastTriggeredAnalogHaptic) {
                 haptics?.playAnalogTick()
@@ -554,7 +570,12 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val layout = gamepadLayout ?: return
-        val opacity = layout.clampedOpacity()
+        // OLED Ghost Mode: apply profile opacity during active play; automatically restore 100% whenever any overlay/editor is open
+        val opacity = if (!interactive) {
+            1.0f
+        } else {
+            (layout.clampedOpacity() * profileOverlayOpacity).coerceIn(GamepadProfile.MIN_OVERLAY_OPACITY, 1.0f)
+        }
         val useLayer = opacity < 0.999f
         val saveId = if (useLayer) {
             canvas.saveLayerAlpha(

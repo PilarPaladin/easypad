@@ -3,6 +3,13 @@ package io.github.pilarpaladin.easypad.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class HapticsProfile(val label: String, val subtitle: String) {
+    OFF("Off", "Disable on-device vibration"),
+    CRISP_CLICK("Crisp Click", "Sharp, light tactile click"),
+    HEAVY_THUD("Heavy Thud", "Deep, punchy mechanical thud")
+}
+
+@Serializable
 enum class HapticsStrength(val label: String, val amplitudeFraction: Float, val durationMs: Long) {
     LIGHT("Light", 0.35f, 8L),
     MEDIUM("Medium", 0.65f, 12L),
@@ -13,8 +20,13 @@ enum class HapticsStrength(val label: String, val amplitudeFraction: Float, val 
 data class HapticsConfig(
     val enabled: Boolean = true,
     val strength: HapticsStrength = HapticsStrength.MEDIUM,
-    val analogRimAndTriggerTicks: Boolean = true
-)
+    val analogRimAndTriggerTicks: Boolean = true,
+    val profile: HapticsProfile = HapticsProfile.CRISP_CLICK,
+    val triggerFullAndShakeTicks: Boolean = true
+) {
+    fun effectiveProfile(): HapticsProfile =
+        if (!enabled || profile == HapticsProfile.OFF) HapticsProfile.OFF else profile
+}
 
 @Serializable
 data class GyroConfig(

@@ -10,6 +10,8 @@
 }
 
 -keep,includedescriptorclasses class io.github.pilarpaladin.easypad.model.**$$serializer { *; }
+-keep class io.github.pilarpaladin.easypad.model.ControlElement { *; }
+-keep class io.github.pilarpaladin.easypad.model.ControlElement$* { *; }
 -keepclassmembers class io.github.pilarpaladin.easypad.model.** {
     *** Companion;
 }

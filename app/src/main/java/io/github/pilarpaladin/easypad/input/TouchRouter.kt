@@ -177,6 +177,8 @@ class TouchRouter {
     private var prevRightStickAtRim = false
     private var prevLeftTriggerNotch = 0
     private var prevRightTriggerNotch = 0
+    private var prevLeftTriggerFull = false
+    private var prevRightTriggerFull = false
 
     var currentState: GamepadState = GamepadState.NEUTRAL
         private set
@@ -194,6 +196,9 @@ class TouchRouter {
         private set
 
     var lastTriggeredAnalogHaptic: Boolean = false
+        private set
+
+    var lastTriggeredFullTriggerHaptic: Boolean = false
         private set
 
     fun isControlActive(controlIndex: Int): Boolean =
@@ -276,6 +281,7 @@ class TouchRouter {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
+            lastTriggeredFullTriggerHaptic = false
             return false
         }
 
@@ -288,6 +294,7 @@ class TouchRouter {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
+            lastTriggeredFullTriggerHaptic = false
             return false
         }
 
@@ -341,6 +348,7 @@ class TouchRouter {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
+            lastTriggeredFullTriggerHaptic = false
             return false
         }
         return recomputeAndDiff(nowUptimeMs)
@@ -354,6 +362,7 @@ class TouchRouter {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
+            lastTriggeredFullTriggerHaptic = false
             return false
         }
 
@@ -449,12 +458,15 @@ class TouchRouter {
         prevRightStickAtRim = false
         prevLeftTriggerNotch = 0
         prevRightTriggerNotch = 0
+        prevLeftTriggerFull = false
+        prevRightTriggerFull = false
         currentState = GamepadState.NEUTRAL
         lastHidStateChanged = true
         lastVisualStateChanged = true
         lastChangeWasDigitalEdge = true
         lastTriggeredDigitalHaptic = false
         lastTriggeredAnalogHaptic = false
+        lastTriggeredFullTriggerHaptic = false
         return GamepadState.NEUTRAL
     }
 
@@ -905,9 +917,12 @@ class TouchRouter {
             ClusterResolver.resolveFourButtons(dpadUp, dpadDown, dpadLeft, dpadRight)
         }
 
-        // Detect subtle analog haptics (entering outer stick rim or crossing progressive trigger notches)
+        // Detect subtle analog haptics (entering outer stick rim, crossing progressive notches, or hitting 100% analog trigger)
         val leftNotchNow = if (leftProgRaw > 0) ProgressiveTriggerMath.notchBucket(leftProgRaw) else 0
         val rightNotchNow = if (rightProgRaw > 0) ProgressiveTriggerMath.notchBucket(rightProgRaw) else 0
+        val leftFullNow = leftProgRaw >= 250
+        val rightFullNow = rightProgRaw >= 250
+        val fullTriggerTick = (leftFullNow && !prevLeftTriggerFull) || (rightFullNow && !prevRightTriggerFull)
         val analogTick =
             (leftRimNow && !prevLeftStickAtRim) ||
             (rightRimNow && !prevRightStickAtRim) ||
@@ -917,6 +932,8 @@ class TouchRouter {
         prevRightStickAtRim = rightRimNow
         prevLeftTriggerNotch = leftNotchNow
         prevRightTriggerNotch = rightNotchNow
+        prevLeftTriggerFull = leftFullNow
+        prevRightTriggerFull = rightFullNow
 
         var visualChanged =
             prevLeftDynActive != leftDynamicStick.active ||
@@ -980,6 +997,7 @@ class TouchRouter {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = analogTick
+            lastTriggeredFullTriggerHaptic = fullTriggerTick
             return visualChanged
         }
 
@@ -993,6 +1011,7 @@ class TouchRouter {
         lastChangeWasDigitalEdge = hasDigitalEdge(prev, next)
         lastTriggeredDigitalHaptic = newlyPressedButtons || hatChangedToDirection || triggerPressedNow
         lastTriggeredAnalogHaptic = analogTick
+        lastTriggeredFullTriggerHaptic = fullTriggerTick
         currentState = next
         return true
     }

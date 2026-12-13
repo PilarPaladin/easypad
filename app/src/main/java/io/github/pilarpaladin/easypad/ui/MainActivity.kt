@@ -19,11 +19,17 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,7 +39,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -46,6 +58,8 @@ import io.github.pilarpaladin.easypad.data.ShakeActionConfig
 import io.github.pilarpaladin.easypad.data.StickCurveConfig
 import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
+import io.github.pilarpaladin.easypad.input.BackPressDecision
+import io.github.pilarpaladin.easypad.input.ExitLockGuard
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
 import io.github.pilarpaladin.easypad.input.HardwareInputBridge
@@ -68,6 +82,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -98,17 +113,22 @@ class MainActivity : ComponentActivity() {
     private var stickCurveConfig by mutableStateOf(StickCurveConfig())
     private var triggerProfileConfig by mutableStateOf(TriggerProfileConfig())
     private var volumeButtonConfig by mutableStateOf(VolumeButtonConfig())
+    private var overlayOpacity by mutableFloatStateOf(GamepadProfile.MAX_OVERLAY_OPACITY)
+    private var exitLockEnabled by mutableStateOf(false)
     private var hapticsConfig by mutableStateOf(HapticsConfig())
     private var editorGridSnap by mutableStateOf(true)
     private var gyroDelta by mutableStateOf(GyroAimMapper.GyroDelta(0f, 0f))
     private val tiltSteerXState = mutableFloatStateOf(0f)
     private var surfaceResetNonce by mutableIntStateOf(0)
+    private var exitLockHintNonce by mutableIntStateOf(0)
     private var bondedDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var telemetrySnapshot by mutableStateOf<LatencyTelemetry.TelemetrySummary?>(null)
     private var isResumed = false
     private var isWindowFocused by mutableStateOf(true)
     private var isPanelOpen by mutableStateOf(false)
     private var isBound = false
+
+    private val exitLockGuard = ExitLockGuard()
 
     private val volumeKeyMapper = VolumeKeyMapper()
     private val hardwareInputBridge = HardwareInputBridge()
@@ -252,7 +272,11 @@ class MainActivity : ComponentActivity() {
         }
         shakeController = ShakeSensorController(this) { mask, eventTimeMs, isPressEdge ->
             shakePackedMask = mask
-            pushCombinedHardwareMask(eventTimeMs, isPressEdge)
+            if (isPressEdge) {
+                hapticsEngine.playShakeActionTick()
+            }
+            // Dedicated shake haptic handled above so bridge never double-vibrates
+            pushCombinedHardwareMask(eventTimeMs, false)
         }
         layoutRepository = LayoutRepository(File(filesDir, "layouts_v1.json"))
         appPreferences = AppPreferences(this)
@@ -327,6 +351,42 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isEditing = editingLayout != null
+                var showExitLockPill by remember { mutableStateOf(false) }
+
+                LaunchedEffect(exitLockHintNonce) {
+                    if (exitLockHintNonce > 0) {
+                        showExitLockPill = true
+                        delay(ExitLockGuard.DEFAULT_CONFIRM_WINDOW_MS)
+                        showExitLockPill = false
+                    }
+                }
+
+                LaunchedEffect(isPanelOpen, isEditing, exitLockEnabled) {
+                    if (isPanelOpen || isEditing || !exitLockEnabled) {
+                        exitLockGuard.reset()
+                        showExitLockPill = false
+                    }
+                }
+
+                // Accidental Exit Lock: intercepts Back only during unobstructed gameplay;
+                // overlays (ChromeOverlay / LayoutEditorOverlay) register inner BackHandlers and close on first press.
+                BackHandler(enabled = exitLockEnabled && !isPanelOpen && !isEditing) {
+                    when (
+                        exitLockGuard.onBackPressed(
+                            lockEnabled = exitLockEnabled,
+                            hasOpenOverlay = isPanelOpen || isEditing,
+                            nowUptimeMs = SystemClock.uptimeMillis()
+                        )
+                    ) {
+                        BackPressDecision.WARN_PRESS_AGAIN -> {
+                            exitLockHintNonce++
+                        }
+                        BackPressDecision.ALLOW_EXIT -> {
+                            showExitLockPill = false
+                            moveTaskToBack(true)
+                        }
+                    }
+                }
 
                 LaunchedEffect(
                     gyroConfig,
@@ -373,6 +433,7 @@ class MainActivity : ComponentActivity() {
                         tiltSteerX = tiltSteerXState.floatValue,
                         stickCurveConfig = stickCurveConfig,
                         triggerProfileConfig = triggerProfileConfig,
+                        overlayOpacity = if (isPanelOpen || isEditing) GamepadProfile.MAX_OVERLAY_OPACITY else overlayOpacity,
                         hardwareInputBridge = hardwareInputBridge,
                         resetNonce = surfaceResetNonce,
                         interactive = !isPanelOpen && !isEditing,
@@ -432,6 +493,8 @@ class MainActivity : ComponentActivity() {
                             stickCurveConfig = stickCurveConfig,
                             triggerProfileConfig = triggerProfileConfig,
                             volumeButtonConfig = volumeButtonConfig,
+                            overlayOpacity = overlayOpacity,
+                            exitLockEnabled = exitLockEnabled,
                             hapticsConfig = hapticsConfig,
                             isVibratorAvailable = hapticsEngine.isHardwareAvailable,
                             telemetrySummary = telemetrySnapshot,
@@ -563,11 +626,24 @@ class MainActivity : ComponentActivity() {
                                 service?.flushNeutral()
                                 updateActiveProfileAndPersist { it.copy(volumeButtonConfig = updated) }
                             },
+                            onOverlayOpacityChanged = { updated ->
+                                val clamped = updated.coerceIn(
+                                    GamepadProfile.MIN_OVERLAY_OPACITY,
+                                    GamepadProfile.MAX_OVERLAY_OPACITY
+                                )
+                                overlayOpacity = clamped
+                                updateActiveProfileAndPersist { it.copy(overlayOpacity = clamped) }
+                            },
+                            onExitLockChanged = { enabled ->
+                                exitLockEnabled = enabled
+                                exitLockGuard.reset()
+                                updateActiveProfileAndPersist { it.copy(exitLockEnabled = enabled) }
+                            },
                             onHapticsConfigChanged = { updated ->
                                 hapticsConfig = updated
                                 updateActiveProfileAndPersist { it.copy(hapticsConfig = updated) }
                             },
-                            onTestHapticPulse = { hapticsEngine.playTestPulse(it) },
+                            onTestHapticProfile = { hapticsEngine.playTestProfile(it) },
                             onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
                             onOpenGitHub = {
                                 try {
@@ -628,6 +704,25 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         )
+                    }
+
+                    if (showExitLockPill && !isPanelOpen && !isEditing) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 18.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xDD1A1C22))
+                                .border(1.dp, Color(0xFF425270), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Press Back again to exit EasyPad",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -816,7 +911,9 @@ class MainActivity : ComponentActivity() {
             hapticsConfig = hapticsConfig,
             stickCurveConfig = stickCurveConfig,
             triggerProfileConfig = triggerProfileConfig,
-            shakeActionConfig = shakeActionConfig
+            shakeActionConfig = shakeActionConfig,
+            overlayOpacity = overlayOpacity,
+            exitLockEnabled = exitLockEnabled
         )
     }
 
@@ -862,6 +959,12 @@ class MainActivity : ComponentActivity() {
         stickCurveConfig = profile.stickCurveConfig
         triggerProfileConfig = profile.triggerProfileConfig
         volumeButtonConfig = profile.volumeButtonConfig
+        overlayOpacity = profile.overlayOpacity.coerceIn(
+            GamepadProfile.MIN_OVERLAY_OPACITY,
+            GamepadProfile.MAX_OVERLAY_OPACITY
+        )
+        exitLockEnabled = profile.exitLockEnabled
+        exitLockGuard.reset()
         hapticsConfig = profile.hapticsConfig
         if (::hapticsEngine.isInitialized) {
             hapticsEngine.config = profile.hapticsConfig
@@ -1002,6 +1105,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         isResumed = false
         isWindowFocused = false
+        exitLockGuard.reset()
         surfaceResetNonce++
         gyroController.release()
         tiltController.release()

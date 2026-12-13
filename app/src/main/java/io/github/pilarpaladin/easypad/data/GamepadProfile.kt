@@ -109,7 +109,7 @@ data class GamepadProfile(
     val stickCurveConfig: StickCurveConfig = StickCurveConfig(),
     val triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     val shakeActionConfig: ShakeActionConfig = ShakeActionConfig(),
-    val overlayOpacity: Float = GamepadLayout.MAX_OPACITY,
+    val overlayOpacity: Float = MAX_OVERLAY_OPACITY,
     val exitLockEnabled: Boolean = false
 ) {
     fun isDefaultProfile(): Boolean = id == DEFAULT_PROFILE_ID
@@ -130,6 +130,8 @@ data class GamepadProfile(
         const val DEFAULT_PROFILE_ID = "profile_default"
         const val DEFAULT_PROFILE_NAME = "Default"
         const val MAX_NAME_LENGTH = 60
+        const val MIN_OVERLAY_OPACITY = 0.15f
+        const val MAX_OVERLAY_OPACITY = 1.0f
     }
 }
 

@@ -228,7 +228,7 @@ class ProfileJsonCodecTest {
         assertEquals(StickCurveConfig.MAX_OUTER_DEADZONE, profile.stickCurveConfig.rightOuterDeadzone, 0.001f)
         assertEquals(TriggerProfileConfig.MAX_HAIR_TRIGGER_THRESHOLD, profile.triggerProfileConfig.hairTriggerThreshold, 0.001f)
         assertEquals(ShakeActionConfig.MAX_THRESHOLD_G, profile.shakeActionConfig.thresholdG, 0.001f)
-        assertEquals(GamepadLayout.MIN_OPACITY, profile.overlayOpacity, 0.001f)
+        assertEquals(GamepadProfile.MIN_OVERLAY_OPACITY, profile.overlayOpacity, 0.001f)
     }
 
     @Test

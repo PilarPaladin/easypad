@@ -30,12 +30,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.data.GamepadProfile
 import io.github.pilarpaladin.easypad.data.ShakeActionConfig
 import io.github.pilarpaladin.easypad.data.StickCurveConfig
 import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
-import io.github.pilarpaladin.easypad.model.HapticsStrength
+import io.github.pilarpaladin.easypad.model.HapticsProfile
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
 import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 
@@ -59,6 +60,8 @@ fun FeaturesSheet(
     stickCurveConfig: StickCurveConfig = StickCurveConfig(),
     triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     volumeButtonConfig: VolumeButtonConfig,
+    overlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY,
+    exitLockEnabled: Boolean = false,
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
     onGyroConfigChanged: (GyroConfig) -> Unit,
@@ -68,8 +71,10 @@ fun FeaturesSheet(
     onStickCurveConfigChanged: (StickCurveConfig) -> Unit = {},
     onTriggerProfileConfigChanged: (TriggerProfileConfig) -> Unit = {},
     onVolumeButtonConfigChanged: (VolumeButtonConfig) -> Unit,
+    onOverlayOpacityChanged: (Float) -> Unit = {},
+    onExitLockChanged: (Boolean) -> Unit = {},
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
-    onTestHapticPulse: (HapticsStrength) -> Unit,
+    onTestHapticProfile: (HapticsProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(FeaturesTab.MOTION) }
@@ -146,11 +151,15 @@ fun FeaturesSheet(
                             onTriggerProfileConfigChanged = onTriggerProfileConfigChanged
                         )
 
-                        FeaturesTab.DISPLAY_AND_HAPTICS -> DisplayAndHapticsTab(
+                        FeaturesTab.DISPLAY_AND_HAPTICS -> DisplayAndHapticsSettingsPanel(
+                            overlayOpacity = overlayOpacity,
+                            exitLockEnabled = exitLockEnabled,
                             hapticsConfig = hapticsConfig,
                             isVibratorAvailable = isVibratorAvailable,
+                            onOverlayOpacityChanged = onOverlayOpacityChanged,
+                            onExitLockChanged = onExitLockChanged,
                             onHapticsConfigChanged = onHapticsConfigChanged,
-                            onTestHapticPulse = onTestHapticPulse
+                            onTestHapticProfile = onTestHapticProfile
                         )
                     }
                 }
@@ -230,56 +239,6 @@ private fun FeaturesTabBar(
                     maxLines = 1
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun DisplayAndHapticsTab(
-    hapticsConfig: HapticsConfig,
-    isVibratorAvailable: Boolean,
-    onHapticsConfigChanged: (HapticsConfig) -> Unit,
-    onTestHapticPulse: (HapticsStrength) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .widthIn(max = 520.dp)
-            .fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        HapticsSettingsPanel(
-            config = hapticsConfig,
-            isHardwareAvailable = isVibratorAvailable,
-            onConfigChanged = onHapticsConfigChanged,
-            onTestPulse = onTestHapticPulse
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color(0xFF2E323D))
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF23262F))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "Display & Overlay",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = "Additional display and visual feedback options will appear here.",
-                color = Color(0xFF9AA0B0),
-                fontSize = 11.sp
-            )
         }
     }
 }
