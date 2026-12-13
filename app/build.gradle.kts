@@ -14,6 +14,23 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val envStoreFile = System.getenv("EASYPAD_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val envStorePassword = System.getenv("EASYPAD_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val envKeyAlias = System.getenv("EASYPAD_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val envKeyPassword = System.getenv("EASYPAD_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasCompleteEnvSigning =
+    envStoreFile != null && envStorePassword != null && envKeyAlias != null && envKeyPassword != null
+
+val propStoreFile = keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+val propStorePassword = keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+val propKeyAlias = keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+val propKeyPassword = keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+val hasCompleteFileSigning =
+    keystorePropertiesFile.exists() &&
+        propStoreFile != null && propStorePassword != null && propKeyAlias != null && propKeyPassword != null
+
+val hasReleaseSigning = hasCompleteEnvSigning || hasCompleteFileSigning
+
 android {
     namespace = "io.github.pilarpaladin.easypad"
     compileSdk = 36
@@ -29,12 +46,19 @@ android {
     }
 
     signingConfigs {
-        if (keystorePropertiesFile.exists()) {
+        if (hasCompleteEnvSigning) {
             create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = rootProject.file(envStoreFile!!)
+                storePassword = envStorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
+            }
+        } else if (hasCompleteFileSigning) {
+            create("release") {
+                storeFile = rootProject.file(propStoreFile!!)
+                storePassword = propStorePassword
+                keyAlias = propKeyAlias
+                keyPassword = propKeyPassword
             }
         }
     }
@@ -47,7 +71,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (keystorePropertiesFile.exists()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

@@ -3,6 +3,7 @@ package io.github.pilarpaladin.easypad.ui
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -340,7 +341,15 @@ class MainActivity : ComponentActivity() {
                             onTestHapticPulse = { hapticsEngine.playTestPulse(it) },
                             onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
                             onOpenGitHub = {
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                                try {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "No browser app available to open link",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             },
                             onQuitApp = {
                                 gyroController.release()

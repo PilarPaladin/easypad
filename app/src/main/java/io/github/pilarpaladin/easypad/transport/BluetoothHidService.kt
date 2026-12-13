@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -23,6 +24,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.pilarpaladin.easypad.model.GamepadState
+import io.github.pilarpaladin.easypad.ui.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -169,6 +171,31 @@ class BluetoothHidService : Service(), GamepadTransport {
                 }
             } catch (e: SecurityException) {
                 Log.w(TAG, "Permission revoked during onGetReport", e)
+            }
+        }
+
+        override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
+            val dev = hidDevice ?: return
+            if (!hasBluetoothPermission()) return
+            try {
+                dev.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Permission revoked during onSetReport", e)
+            }
+        }
+
+        override fun onVirtualCableUnplug(device: BluetoothDevice?) {
+            if (connectedHost == null || connectedHost == device) {
+                connectedHost = null
+                currentState = GamepadState.NEUTRAL
+                sendThread.stop()
+                logTelemetrySummary("virtual_cable_unplug")
+                telemetry.reset()
+                _connectionState.value = if (isAppRegistered) {
+                    TransportConnectionState.ReadyToPair
+                } else {
+                    TransportConnectionState.NotAdvertising
+                }
             }
         }
     }
@@ -341,10 +368,20 @@ class BluetoothHidService : Service(), GamepadTransport {
                     NotificationChannel(channelId, "EasyPad Controller", NotificationManager.IMPORTANCE_LOW)
                 )
             }
+            val reopenIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val reopenPendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                reopenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val notification = Notification.Builder(this, channelId)
                 .setContentTitle("EasyPad Active")
-                .setContentText("Bluetooth HID Gamepad")
+                .setContentText("Bluetooth HID Gamepad • Tap to return")
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentIntent(reopenPendingIntent)
                 .setOngoing(true)
                 .build()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
