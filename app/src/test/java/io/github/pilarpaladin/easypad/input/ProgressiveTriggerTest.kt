@@ -55,4 +55,19 @@ class ProgressiveTriggerTest {
         val verticalDominant = ProgressiveTriggerMath.evaluateRaw(200f, 200f, 230f, 280f, 80f, 1920f, 1080f)
         assertTrue("Vertical downward (inward from top) should decrease below 128, got $verticalDominant", verticalDominant < 128)
     }
+
+    @Test
+    fun analogSlideModulates0To255AndGuardsZeroHeight() {
+        // Trigger from y=100 to y=200 (height=100)
+        assertEquals(0, ProgressiveTriggerMath.evaluateAnalogSlideRaw(100f, 100f, 100f))
+        assertEquals(0, ProgressiveTriggerMath.evaluateAnalogSlideRaw(50f, 100f, 100f)) // above top clamps to 0
+        assertEquals(128, ProgressiveTriggerMath.evaluateAnalogSlideRaw(150f, 100f, 100f))
+        assertEquals(255, ProgressiveTriggerMath.evaluateAnalogSlideRaw(200f, 100f, 100f))
+        assertEquals(255, ProgressiveTriggerMath.evaluateAnalogSlideRaw(260f, 100f, 100f)) // below bottom clamps to 255
+
+        // Degenerate zero/negative/NaN trigger height returns 0 safely
+        assertEquals(0, ProgressiveTriggerMath.evaluateAnalogSlideRaw(150f, 100f, 0f))
+        assertEquals(0, ProgressiveTriggerMath.evaluateAnalogSlideRaw(150f, 100f, -10f))
+        assertEquals(0, ProgressiveTriggerMath.evaluateAnalogSlideRaw(Float.NaN, 100f, 100f))
+    }
 }

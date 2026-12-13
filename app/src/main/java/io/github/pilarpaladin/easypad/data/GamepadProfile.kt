@@ -1,6 +1,7 @@
 package io.github.pilarpaladin.easypad.data
 
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
@@ -9,19 +10,21 @@ import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TiltBlendMode
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
 import io.github.pilarpaladin.easypad.model.TriggerMode
+import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 import io.github.pilarpaladin.easypad.model.VolumeButtonTarget
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class StickResponseCurve(val label: String) {
-    LINEAR("Linear"),
-    PRECISION("Precision"),
-    EXPONENTIAL("Exponential")
+enum class StickResponseCurve(val label: String, val subtitle: String) {
+    LINEAR("Linear", "1:1 direct stick response"),
+    PRECISION("Precision", "Gentle near center for fine aim (x²)"),
+    AGGRESSIVE("Aggressive", "Fast ramp-up for snappy turns")
 }
 
 @Serializable
 data class StickCurveConfig(
+    val linkedSticks: Boolean = true,
     val leftCurve: StickResponseCurve = StickResponseCurve.LINEAR,
     val rightCurve: StickResponseCurve = StickResponseCurve.LINEAR,
     val leftDeadzone: Float = DEFAULT_INNER_DEADZONE,
@@ -29,14 +32,23 @@ data class StickCurveConfig(
     val leftOuterDeadzone: Float = DEFAULT_OUTER_DEADZONE,
     val rightOuterDeadzone: Float = DEFAULT_OUTER_DEADZONE
 ) {
+    fun curveFor(side: StickSide): StickResponseCurve =
+        if (linkedSticks || side == StickSide.LEFT) leftCurve else rightCurve
+
+    fun innerDeadzoneFor(side: StickSide): Float =
+        if (linkedSticks || side == StickSide.LEFT) leftDeadzone else rightDeadzone
+
+    fun outerDeadzoneFor(side: StickSide): Float =
+        if (linkedSticks || side == StickSide.LEFT) leftOuterDeadzone else rightOuterDeadzone
+
     companion object {
         const val MIN_INNER_DEADZONE = 0.0f
-        const val MAX_INNER_DEADZONE = 0.45f
-        const val DEFAULT_INNER_DEADZONE = 0.0f
+        const val MAX_INNER_DEADZONE = 0.25f
+        const val DEFAULT_INNER_DEADZONE = 0.05f
 
-        const val MIN_OUTER_DEADZONE = 0.55f
+        const val MIN_OUTER_DEADZONE = 0.75f
         const val MAX_OUTER_DEADZONE = 1.0f
-        const val DEFAULT_OUTER_DEADZONE = 1.0f
+        const val DEFAULT_OUTER_DEADZONE = 0.98f
     }
 }
 
@@ -46,6 +58,9 @@ data class TriggerProfileConfig(
     val rightMode: TriggerMode = TriggerMode.DIGITAL,
     val hairTriggerThreshold: Float = DEFAULT_HAIR_TRIGGER_THRESHOLD
 ) {
+    fun modeFor(side: TriggerSide): TriggerMode =
+        if (side == TriggerSide.LEFT) leftMode else rightMode
+
     companion object {
         const val MIN_HAIR_TRIGGER_THRESHOLD = 0.05f
         const val MAX_HAIR_TRIGGER_THRESHOLD = 0.95f
@@ -56,13 +71,26 @@ data class TriggerProfileConfig(
 @Serializable
 data class ShakeActionConfig(
     val enabled: Boolean = false,
-    val target: VolumeButtonTarget = VolumeButtonTarget.NONE,
-    val thresholdG: Float = DEFAULT_THRESHOLD_G
+    val button: GamepadButton = GamepadButton.NORTH,
+    val thresholdG: Float = DEFAULT_THRESHOLD_G,
+    val pulseDurationMs: Long = DEFAULT_PULSE_DURATION_MS,
+    val cooldownMs: Long = DEFAULT_COOLDOWN_MS
 ) {
     companion object {
         const val MIN_THRESHOLD_G = 1.2f
-        const val MAX_THRESHOLD_G = 5.0f
+        const val MAX_THRESHOLD_G = 4.5f
         const val DEFAULT_THRESHOLD_G = 2.2f
+
+        const val MIN_PULSE_DURATION_MS = 50L
+        const val MAX_PULSE_DURATION_MS = 300L
+        const val DEFAULT_PULSE_DURATION_MS = 100L
+
+        const val MIN_COOLDOWN_MS = 200L
+        const val MAX_COOLDOWN_MS = 1000L
+        const val DEFAULT_COOLDOWN_MS = 400L
+
+        val PULSE_DURATION_STEPS_MS = listOf(60L, 100L, 150L, 200L)
+        val COOLDOWN_STEPS_MS = listOf(250L, 400L, 600L, 800L)
     }
 }
 
@@ -90,6 +118,7 @@ data class GamepadProfile(
         val parts = buildList {
             if (tiltSteeringConfig.enabled) add("Tilt")
             if (gyroConfig.enabled) add("Gyro")
+            if (shakeActionConfig.enabled) add("Shake")
             if (volumeButtonConfig.enabled) add("Keys: ${volumeButtonConfig.summaryLabel()}")
             if (hapticsConfig.enabled) add("Haptics")
         }

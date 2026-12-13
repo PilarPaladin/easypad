@@ -1,5 +1,7 @@
 package io.github.pilarpaladin.easypad.input
 
+import io.github.pilarpaladin.easypad.data.StickCurveConfig
+import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
@@ -105,6 +107,11 @@ class TouchRouter {
     val rightDynamicStick = DynamicStickVisualState()
     val leftProgressiveTrigger = ProgressiveTriggerVisualState()
     val rightProgressiveTrigger = ProgressiveTriggerVisualState()
+
+    // Profile-driven stick response curves/deadzones & trigger mode overrides (zero allocations on hot path)
+    var stickCurveConfig: StickCurveConfig = StickCurveConfig()
+    var triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig()
+    private val stickOut = MutableStickOutput()
 
     // Pre-allocated per-control-instance visual state (supports up to 64 controls, zero allocations)
     var activeControlMask: Long = 0L
@@ -429,16 +436,25 @@ class TouchRouter {
                         mask = mask or (1 shl el.button.bitIndex)
                     }
                     is ControlElement.Trigger -> {
-                        if (el.mode == TriggerMode.PROGRESSIVE) {
-                            val raw = ProgressiveTriggerMath.evaluateRaw(
-                                startX = downX,
-                                startY = downY,
-                                currentX = px,
-                                currentY = py,
-                                controlMinDimPx = minOf(rc.width, rc.height),
-                                surfaceWidthPx = surfaceWidthPx,
-                                surfaceHeightPx = surfaceHeightPx
-                            )
+                        val profileAnalogSlide = triggerProfileConfig.modeFor(el.side) == TriggerMode.PROGRESSIVE
+                        if (profileAnalogSlide || el.mode == TriggerMode.PROGRESSIVE) {
+                            val raw = if (profileAnalogSlide) {
+                                ProgressiveTriggerMath.evaluateAnalogSlideRaw(
+                                    currentY = py,
+                                    triggerTopY = rc.cy - rc.height * 0.5f,
+                                    triggerHeightPx = rc.height
+                                )
+                            } else {
+                                ProgressiveTriggerMath.evaluateRaw(
+                                    startX = downX,
+                                    startY = downY,
+                                    currentX = px,
+                                    currentY = py,
+                                    controlMinDimPx = minOf(rc.width, rc.height),
+                                    surfaceWidthPx = surfaceWidthPx,
+                                    surfaceHeightPx = surfaceHeightPx
+                                )
+                            }
                             val norm = ProgressiveTriggerMath.rawToNormalized(raw)
                             if (norm > controlTriggerVal[bitIndex]) {
                                 controlTriggerVal[bitIndex] = norm
@@ -485,18 +501,28 @@ class TouchRouter {
                                 }
                                 ClusterMemberKind.TRIGGER -> {
                                     val side = m.triggerSide ?: TriggerSide.LEFT
-                                    if (m.triggerMode == TriggerMode.PROGRESSIVE) {
+                                    val profileAnalogSlide = triggerProfileConfig.modeFor(side) == TriggerMode.PROGRESSIVE
+                                    if (profileAnalogSlide || m.triggerMode == TriggerMode.PROGRESSIVE) {
                                         val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minOf(rc.width, rc.height))
                                         val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minOf(rc.width, rc.height))
-                                        val raw = ProgressiveTriggerMath.evaluateRaw(
-                                            startX = downX,
-                                            startY = downY,
-                                            currentX = px,
-                                            currentY = py,
-                                            controlMinDimPx = minOf(mw, mh),
-                                            surfaceWidthPx = surfaceWidthPx,
-                                            surfaceHeightPx = surfaceHeightPx
-                                        )
+                                        val memberCy = rc.cy + m.relY * rc.height
+                                        val raw = if (profileAnalogSlide) {
+                                            ProgressiveTriggerMath.evaluateAnalogSlideRaw(
+                                                currentY = py,
+                                                triggerTopY = memberCy - mh * 0.5f,
+                                                triggerHeightPx = mh
+                                            )
+                                        } else {
+                                            ProgressiveTriggerMath.evaluateRaw(
+                                                startX = downX,
+                                                startY = downY,
+                                                currentX = px,
+                                                currentY = py,
+                                                controlMinDimPx = minOf(mw, mh),
+                                                surfaceWidthPx = surfaceWidthPx,
+                                                surfaceHeightPx = surfaceHeightPx
+                                            )
+                                        }
                                         val norm = ProgressiveTriggerMath.rawToNormalized(raw)
                                         if (norm > controlTriggerVal[bitIndex]) {
                                             controlTriggerVal[bitIndex] = norm
@@ -541,66 +567,74 @@ class TouchRouter {
                         }
                     }
                     is ControlElement.Stick -> {
-                        val dz = el.effectiveDeadzone()
+                        val effectiveInnerDz = maxOf(el.effectiveDeadzone(), stickCurveConfig.innerDeadzoneFor(el.side))
+                        val outerDz = stickCurveConfig.outerDeadzoneFor(el.side)
+                        val curve = stickCurveConfig.curveFor(el.side)
                         if (el.mode == StickMode.DYNAMIC) {
-                            val out = DynamicStickMath.evaluate(
+                            DynamicStickMath.evaluateInto(
+                                out = stickOut,
                                 px = px,
                                 py = py,
                                 anchorX = pointerAnchorX[slot],
                                 anchorY = pointerAnchorY[slot],
                                 throwRadiusPx = rc.throwRadiusPx,
-                                deadzoneFraction = dz,
+                                deadzoneFraction = effectiveInnerDz,
+                                outerDeadzoneFraction = outerDz,
+                                curve = curve,
                                 anchorMode = el.anchorMode,
                                 surfaceWidthPx = surfaceWidthPx,
                                 surfaceHeightPx = surfaceHeightPx
                             )
-                            pointerAnchorX[slot] = out.anchorX
-                            pointerAnchorY[slot] = out.anchorY
-                            controlStickX[bitIndex] = out.x
-                            controlStickY[bitIndex] = out.y
+                            pointerAnchorX[slot] = stickOut.anchorX
+                            pointerAnchorY[slot] = stickOut.anchorY
+                            controlStickX[bitIndex] = stickOut.x
+                            controlStickY[bitIndex] = stickOut.y
                             if (el.side == StickSide.LEFT) {
-                                lx = out.x
-                                ly = out.y
-                                leftRimNow = out.atOuterRim
+                                lx = stickOut.x
+                                ly = stickOut.y
+                                leftRimNow = stickOut.atOuterRim
                                 leftDynamicStick.active = true
                                 leftDynamicStick.controlIndex = bitIndex
-                                leftDynamicStick.anchorX = out.anchorX
-                                leftDynamicStick.anchorY = out.anchorY
-                                leftDynamicStick.capX = out.clampedCapX
-                                leftDynamicStick.capY = out.clampedCapY
+                                leftDynamicStick.anchorX = stickOut.anchorX
+                                leftDynamicStick.anchorY = stickOut.anchorY
+                                leftDynamicStick.capX = stickOut.clampedCapX
+                                leftDynamicStick.capY = stickOut.clampedCapY
                                 leftDynamicStick.throwRadiusPx = rc.throwRadiusPx
                             } else {
-                                rx = out.x
-                                ry = out.y
-                                rightRimNow = out.atOuterRim
+                                rx = stickOut.x
+                                ry = stickOut.y
+                                rightRimNow = stickOut.atOuterRim
                                 rightDynamicStick.active = true
                                 rightDynamicStick.controlIndex = bitIndex
-                                rightDynamicStick.anchorX = out.anchorX
-                                rightDynamicStick.anchorY = out.anchorY
-                                rightDynamicStick.capX = out.clampedCapX
-                                rightDynamicStick.capY = out.clampedCapY
+                                rightDynamicStick.anchorX = stickOut.anchorX
+                                rightDynamicStick.anchorY = stickOut.anchorY
+                                rightDynamicStick.capX = stickOut.clampedCapX
+                                rightDynamicStick.capY = stickOut.clampedCapY
                                 rightDynamicStick.throwRadiusPx = rc.throwRadiusPx
                             }
                         } else {
                             val radius = minOf(rc.width, rc.height) * 0.5f
-                            val out = DynamicStickMath.evaluate(
+                            DynamicStickMath.evaluateInto(
+                                out = stickOut,
                                 px = px,
                                 py = py,
                                 anchorX = rc.cx,
                                 anchorY = rc.cy,
                                 throwRadiusPx = radius,
-                                deadzoneFraction = dz
+                                deadzoneFraction = effectiveInnerDz,
+                                outerDeadzoneFraction = outerDz,
+                                curve = curve
                             )
-                            controlStickX[bitIndex] = out.x
-                            controlStickY[bitIndex] = out.y
+                            controlStickX[bitIndex] = stickOut.x
+                            controlStickY[bitIndex] = stickOut.y
                             if (el.side == StickSide.LEFT) {
-                                lx = out.x
-                                ly = out.y
-                                leftRimNow = out.atOuterRim
+                                lx = stickOut.x
+                                ly = stickOut.y
+                                leftRimNow = stickOut.atOuterRim
                             } else {
-                                rx = out.x
-                                ry = out.y
-                                rightRimNow = out.atOuterRim
+                                rx = stickOut.x
+                                ry = stickOut.y
+                                rightRimNow = stickOut.atOuterRim
                             }
                         }
                     }

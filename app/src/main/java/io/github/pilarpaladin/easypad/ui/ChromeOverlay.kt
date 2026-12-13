@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.pilarpaladin.easypad.data.GamepadProfile
 import io.github.pilarpaladin.easypad.data.ProfileStoreState
+import io.github.pilarpaladin.easypad.data.ShakeActionConfig
+import io.github.pilarpaladin.easypad.data.StickCurveConfig
+import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
@@ -86,6 +89,11 @@ fun ChromeOverlay(
     tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
     isTiltAvailable: Boolean = false,
     tiltSensorSource: String = "Unavailable",
+    shakeActionConfig: ShakeActionConfig = ShakeActionConfig(),
+    isShakeAvailable: Boolean = false,
+    shakeSensorSource: String = "Unavailable",
+    stickCurveConfig: StickCurveConfig = StickCurveConfig(),
+    triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
@@ -102,6 +110,9 @@ fun ChromeOverlay(
     onGyroConfigChanged: (GyroConfig) -> Unit,
     onTiltSteeringConfigChanged: (TiltSteeringConfig) -> Unit = {},
     onRecenterTiltSteering: () -> Unit = {},
+    onShakeActionConfigChanged: (ShakeActionConfig) -> Unit = {},
+    onStickCurveConfigChanged: (StickCurveConfig) -> Unit = {},
+    onTriggerProfileConfigChanged: (TriggerProfileConfig) -> Unit = {},
     onVolumeButtonConfigChanged: (VolumeButtonConfig) -> Unit = {},
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
     onTestHapticPulse: (HapticsStrength) -> Unit,
@@ -246,6 +257,7 @@ fun ChromeOverlay(
                                         featuresStatusLabel = featuresSummaryLabel(
                                             tiltEnabled = tiltSteeringConfig.enabled && isTiltAvailable,
                                             gyroEnabled = gyroConfig.enabled && isGyroAvailable,
+                                            shakeEnabled = shakeActionConfig.enabled && isShakeAvailable,
                                             volumeEnabled = volumeButtonConfig.enabled,
                                             hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable
                                         ),
@@ -310,12 +322,20 @@ fun ChromeOverlay(
                 tiltSteeringConfig = tiltSteeringConfig,
                 isTiltAvailable = isTiltAvailable,
                 tiltSensorSource = tiltSensorSource,
+                shakeActionConfig = shakeActionConfig,
+                isShakeAvailable = isShakeAvailable,
+                shakeSensorSource = shakeSensorSource,
+                stickCurveConfig = stickCurveConfig,
+                triggerProfileConfig = triggerProfileConfig,
                 volumeButtonConfig = volumeButtonConfig,
                 hapticsConfig = hapticsConfig,
                 isVibratorAvailable = isVibratorAvailable,
                 onGyroConfigChanged = onGyroConfigChanged,
                 onTiltSteeringConfigChanged = onTiltSteeringConfigChanged,
                 onRecenterTiltSteering = onRecenterTiltSteering,
+                onShakeActionConfigChanged = onShakeActionConfigChanged,
+                onStickCurveConfigChanged = onStickCurveConfigChanged,
+                onTriggerProfileConfigChanged = onTriggerProfileConfigChanged,
                 onVolumeButtonConfigChanged = onVolumeButtonConfigChanged,
                 onHapticsConfigChanged = onHapticsConfigChanged,
                 onTestHapticPulse = onTestHapticPulse,
@@ -438,12 +458,14 @@ private fun MenuRootContent(
 private fun featuresSummaryLabel(
     tiltEnabled: Boolean,
     gyroEnabled: Boolean,
+    shakeEnabled: Boolean,
     volumeEnabled: Boolean,
     hapticsEnabled: Boolean
 ): String {
     val active = buildList {
         if (tiltEnabled) add("Tilt")
         if (gyroEnabled) add("Gyro")
+        if (shakeEnabled) add("Shake")
         if (volumeEnabled) add("Keys")
         if (hapticsEnabled) add("Haptics")
     }

@@ -81,6 +81,7 @@ object ProfileValidator {
         )
 
         val sanitizedStickCurve = StickCurveConfig(
+            linkedSticks = profile.stickCurveConfig.linkedSticks,
             leftCurve = profile.stickCurveConfig.leftCurve,
             rightCurve = profile.stickCurveConfig.rightCurve,
             leftDeadzone = clampFinite(
@@ -122,12 +123,20 @@ object ProfileValidator {
 
         val sanitizedShake = ShakeActionConfig(
             enabled = profile.shakeActionConfig.enabled,
-            target = profile.shakeActionConfig.target,
+            button = profile.shakeActionConfig.button,
             thresholdG = clampFinite(
                 value = profile.shakeActionConfig.thresholdG,
                 min = ShakeActionConfig.MIN_THRESHOLD_G,
                 max = ShakeActionConfig.MAX_THRESHOLD_G,
                 fallback = ShakeActionConfig.DEFAULT_THRESHOLD_G
+            ),
+            pulseDurationMs = profile.shakeActionConfig.pulseDurationMs.coerceIn(
+                ShakeActionConfig.MIN_PULSE_DURATION_MS,
+                ShakeActionConfig.MAX_PULSE_DURATION_MS
+            ),
+            cooldownMs = profile.shakeActionConfig.cooldownMs.coerceIn(
+                ShakeActionConfig.MIN_COOLDOWN_MS,
+                ShakeActionConfig.MAX_COOLDOWN_MS
             )
         )
 

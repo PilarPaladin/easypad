@@ -70,8 +70,9 @@ class ProfileJsonCodecTest {
                 analogRimAndTriggerTicks = false
             ),
             stickCurveConfig = StickCurveConfig(
+                linkedSticks = false,
                 leftCurve = StickResponseCurve.PRECISION,
-                rightCurve = StickResponseCurve.EXPONENTIAL,
+                rightCurve = StickResponseCurve.AGGRESSIVE,
                 leftDeadzone = 0.10f,
                 rightDeadzone = 0.15f,
                 leftOuterDeadzone = 0.92f,
@@ -84,8 +85,10 @@ class ProfileJsonCodecTest {
             ),
             shakeActionConfig = ShakeActionConfig(
                 enabled = true,
-                target = VolumeButtonTarget.NORTH,
-                thresholdG = 2.8f
+                button = GamepadButton.NORTH,
+                thresholdG = 2.8f,
+                pulseDurationMs = 150L,
+                cooldownMs = 600L
             ),
             overlayOpacity = 0.70f,
             exitLockEnabled = true
@@ -199,8 +202,10 @@ class ProfileJsonCodecTest {
                 },
                 "shakeActionConfig": {
                   "enabled": true,
-                  "target": "R1",
-                  "thresholdG": 50.0
+                  "button": "R1",
+                  "thresholdG": 50.0,
+                  "pulseDurationMs": 9999,
+                  "cooldownMs": 5
                 },
                 "overlayOpacity": 0.01
               }

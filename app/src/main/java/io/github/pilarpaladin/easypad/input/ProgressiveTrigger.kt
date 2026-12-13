@@ -4,15 +4,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Pure math for edge-adaptive progressive analog triggers:
- * - Raw 0 is strictly reserved for untouched release; touched output spans 1..255.
- * - Touchdown starts at midpoint 128 (immediate room to slide higher or lower, and exceeds digital threshold 32).
- * - Dominant single-axis sliding continuously chooses horizontal or vertical displacement.
- * - Edge-adaptive polarity:
- *     - Horizontal: sliding inward toward screen center increases pull.
- *     - Vertical: sliding outward toward nearer top/bottom screen edge increases pull.
- * - Edge-capped throw: each direction's effective throw is capped by distance to screen edge,
- *   ensuring both 1 and 255 remain 100% reachable even when tucked into a corner.
+ * Zero-allocation pure math for analog triggers:
+ * 1. Edge-adaptive progressive triggers ([evaluateRaw]):
+ *    - Raw 0 is strictly reserved for untouched release; touched output spans 1..255.
+ *    - Touchdown starts at midpoint 128; dominant single-axis slide modulates 1..255.
+ * 2. Vertical Analog Slide triggers ([evaluateAnalogSlideRaw]):
+ *    - Sliding vertically along LT/RT smoothly modulates output 0..255 based on finger travel
+ *      from the trigger's top edge (0) to bottom edge (255).
+ *    - Safely guards zero-height or non-finite geometry without division by zero or NaN.
  */
 object ProgressiveTriggerMath {
     const val TOUCH_REST_RAW = 128
@@ -20,6 +19,28 @@ object ProgressiveTriggerMath {
     const val TOUCH_MAX_RAW = 255
     const val NOMINAL_THROW_FACTOR = 1.25f
 
+    /**
+     * Zero-allocation vertical Analog Slide evaluation along a trigger's height.
+     *
+     * @param currentY Finger Y coordinate in surface pixels.
+     * @param triggerTopY Top Y edge of the trigger control (`cy - height * 0.5f`).
+     * @param triggerHeightPx Trigger height in surface pixels.
+     * @return Analog trigger raw value in `0..255` (returns `0` if geometry is degenerate/non-finite).
+     */
+    fun evaluateAnalogSlideRaw(
+        currentY: Float,
+        triggerTopY: Float,
+        triggerHeightPx: Float
+    ): Int {
+        if (!currentY.isFinite() || !triggerTopY.isFinite() || !triggerHeightPx.isFinite()) return 0
+        if (triggerHeightPx <= 1e-3f) return 0
+        val fraction = ((currentY - triggerTopY) / triggerHeightPx).coerceIn(0f, 1f)
+        return (fraction * TOUCH_MAX_RAW).roundToInt().coerceIn(0, TOUCH_MAX_RAW)
+    }
+
+    /**
+     * Zero-allocation edge-adaptive progressive trigger evaluation (no Triple/object allocations).
+     */
     fun evaluateRaw(
         startX: Float,
         startY: Float,
@@ -35,25 +56,32 @@ object ProgressiveTriggerMath {
 
         val nominalThrow = (controlMinDimPx * NOMINAL_THROW_FACTOR).coerceAtLeast(24f)
 
-        val (signedDelta, distIncreaseEdge, distDecreaseEdge) = if (abs(dx) >= abs(dy)) {
+        val signedDelta: Float
+        val distIncreaseEdge: Float
+        val distDecreaseEdge: Float
+        if (abs(dx) >= abs(dy)) {
             // Horizontal dominant: sliding INWARD toward screen center increases pull
             val closerToLeft = startX < surfaceWidthPx * 0.5f
             if (closerToLeft) {
-                // Inward = right (+dx); outward = left (-dx)
-                Triple(dx, (surfaceWidthPx - startX).coerceAtLeast(1f), startX.coerceAtLeast(1f))
+                signedDelta = dx
+                distIncreaseEdge = (surfaceWidthPx - startX).coerceAtLeast(1f)
+                distDecreaseEdge = startX.coerceAtLeast(1f)
             } else {
-                // Inward = left (-dx); outward = right (+dx)
-                Triple(-dx, startX.coerceAtLeast(1f), (surfaceWidthPx - startX).coerceAtLeast(1f))
+                signedDelta = -dx
+                distIncreaseEdge = startX.coerceAtLeast(1f)
+                distDecreaseEdge = (surfaceWidthPx - startX).coerceAtLeast(1f)
             }
         } else {
             // Vertical dominant: sliding OUTWARD toward nearer top/bottom edge increases pull
             val closerToTop = startY < surfaceHeightPx * 0.5f
             if (closerToTop) {
-                // Outward toward top = up (-dy); inward = down (+dy)
-                Triple(-dy, startY.coerceAtLeast(1f), (surfaceHeightPx - startY).coerceAtLeast(1f))
+                signedDelta = -dy
+                distIncreaseEdge = startY.coerceAtLeast(1f)
+                distDecreaseEdge = (surfaceHeightPx - startY).coerceAtLeast(1f)
             } else {
-                // Outward toward bottom = down (+dy); inward = up (-dy)
-                Triple(dy, (surfaceHeightPx - startY).coerceAtLeast(1f), startY.coerceAtLeast(1f))
+                signedDelta = dy
+                distIncreaseEdge = (surfaceHeightPx - startY).coerceAtLeast(1f)
+                distDecreaseEdge = startY.coerceAtLeast(1f)
             }
         }
 

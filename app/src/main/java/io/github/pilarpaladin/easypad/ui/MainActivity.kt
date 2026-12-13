@@ -42,10 +42,14 @@ import io.github.pilarpaladin.easypad.data.ProfileImportResult
 import io.github.pilarpaladin.easypad.data.ProfileJsonCodec
 import io.github.pilarpaladin.easypad.data.ProfileManager
 import io.github.pilarpaladin.easypad.data.ProfileStoreState
+import io.github.pilarpaladin.easypad.data.ShakeActionConfig
+import io.github.pilarpaladin.easypad.data.StickCurveConfig
+import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
 import io.github.pilarpaladin.easypad.input.HardwareInputBridge
+import io.github.pilarpaladin.easypad.input.ShakeSensorController
 import io.github.pilarpaladin.easypad.input.TiltSensorController
 import io.github.pilarpaladin.easypad.input.VolumeKeyMapper
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
@@ -90,6 +94,9 @@ class MainActivity : ComponentActivity() {
     )
     private var gyroConfig by mutableStateOf(GyroConfig())
     private var tiltSteeringConfig by mutableStateOf(TiltSteeringConfig())
+    private var shakeActionConfig by mutableStateOf(ShakeActionConfig())
+    private var stickCurveConfig by mutableStateOf(StickCurveConfig())
+    private var triggerProfileConfig by mutableStateOf(TriggerProfileConfig())
     private var volumeButtonConfig by mutableStateOf(VolumeButtonConfig())
     private var hapticsConfig by mutableStateOf(HapticsConfig())
     private var editorGridSnap by mutableStateOf(true)
@@ -105,21 +112,23 @@ class MainActivity : ComponentActivity() {
 
     private val volumeKeyMapper = VolumeKeyMapper()
     private val hardwareInputBridge = HardwareInputBridge()
+    private var shakePackedMask: Int = 0
     private val volumeReleaseHandler = Handler(Looper.getMainLooper())
     private val releaseVolUpRunnable = Runnable {
         if (volumeKeyMapper.completeDeferredRelease(KeyEvent.KEYCODE_VOLUME_UP, volumeButtonConfig)) {
-            hardwareInputBridge.setMask(volumeKeyMapper.packedMask, SystemClock.uptimeMillis(), false)
+            pushCombinedHardwareMask(SystemClock.uptimeMillis(), false)
         }
     }
     private val releaseVolDownRunnable = Runnable {
         if (volumeKeyMapper.completeDeferredRelease(KeyEvent.KEYCODE_VOLUME_DOWN, volumeButtonConfig)) {
-            hardwareInputBridge.setMask(volumeKeyMapper.packedMask, SystemClock.uptimeMillis(), false)
+            pushCombinedHardwareMask(SystemClock.uptimeMillis(), false)
         }
     }
 
     private lateinit var hapticsEngine: LocalHapticsEngine
     private lateinit var gyroController: GyroSensorController
     private lateinit var tiltController: TiltSensorController
+    private lateinit var shakeController: ShakeSensorController
     private lateinit var layoutRepository: LayoutRepository
     private lateinit var appPreferences: AppPreferences
 
@@ -142,6 +151,7 @@ class MainActivity : ComponentActivity() {
             hidService = null
             bondedDevices = emptyList()
             clearActiveMotionOutputs(recenterTilt = true)
+            clearShakeAction()
             clearVolumeKeys()
             surfaceResetNonce++
         }
@@ -240,6 +250,10 @@ class MainActivity : ComponentActivity() {
         tiltController = TiltSensorController(this) { steerX ->
             tiltSteerXState.floatValue = steerX
         }
+        shakeController = ShakeSensorController(this) { mask, eventTimeMs, isPressEdge ->
+            shakePackedMask = mask
+            pushCombinedHardwareMask(eventTimeMs, isPressEdge)
+        }
         layoutRepository = LayoutRepository(File(filesDir, "layouts_v1.json"))
         appPreferences = AppPreferences(this)
 
@@ -305,6 +319,7 @@ class MainActivity : ComponentActivity() {
                     val nowConnected = connState is TransportConnectionState.Connected
                     if (wasConnected && !nowConnected) {
                         clearActiveMotionOutputs(recenterTilt = true)
+                        clearShakeAction()
                         clearVolumeKeys()
                         surfaceResetNonce++
                     }
@@ -313,16 +328,28 @@ class MainActivity : ComponentActivity() {
 
                 val isEditing = editingLayout != null
 
-                LaunchedEffect(gyroConfig, tiltSteeringConfig, isWindowFocused, isPanelOpen, isEditing) {
+                LaunchedEffect(
+                    gyroConfig,
+                    tiltSteeringConfig,
+                    shakeActionConfig,
+                    isWindowFocused,
+                    isPanelOpen,
+                    isEditing
+                ) {
                     val active = isWindowFocused && !isPanelOpen && !isEditing
                     val effectiveGyro = if (tiltSteeringConfig.enabled) gyroConfig.copy(enabled = false) else gyroConfig
                     gyroController.update(effectiveGyro, active)
                     tiltController.update(tiltSteeringConfig, active)
+                    shakeController.update(shakeActionConfig, active)
                     if (!active || !effectiveGyro.enabled) {
                         gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
                     }
                     if (!active || !tiltSteeringConfig.enabled) {
                         tiltSteerXState.floatValue = 0f
+                    }
+                    if (!active || !shakeActionConfig.enabled) {
+                        shakePackedMask = 0
+                        pushCombinedHardwareMask(0L, false)
                     }
                     if (!active) {
                         clearVolumeKeys()
@@ -344,6 +371,8 @@ class MainActivity : ComponentActivity() {
                         gyroDelta = gyroDelta,
                         tiltSteeringConfig = tiltSteeringConfig,
                         tiltSteerX = tiltSteerXState.floatValue,
+                        stickCurveConfig = stickCurveConfig,
+                        triggerProfileConfig = triggerProfileConfig,
                         hardwareInputBridge = hardwareInputBridge,
                         resetNonce = surfaceResetNonce,
                         interactive = !isPanelOpen && !isEditing,
@@ -397,6 +426,11 @@ class MainActivity : ComponentActivity() {
                             tiltSteeringConfig = tiltSteeringConfig,
                             isTiltAvailable = tiltController.isHardwareAvailable,
                             tiltSensorSource = tiltController.sensorSourceLabel,
+                            shakeActionConfig = shakeActionConfig,
+                            isShakeAvailable = shakeController.isHardwareAvailable,
+                            shakeSensorSource = shakeController.sensorSourceLabel,
+                            stickCurveConfig = stickCurveConfig,
+                            triggerProfileConfig = triggerProfileConfig,
                             volumeButtonConfig = volumeButtonConfig,
                             hapticsConfig = hapticsConfig,
                             isVibratorAvailable = hapticsEngine.isHardwareAvailable,
@@ -507,6 +541,22 @@ class MainActivity : ComponentActivity() {
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
+                            onShakeActionConfigChanged = { updated ->
+                                shakeActionConfig = updated
+                                if (!updated.enabled) {
+                                    clearShakeAction()
+                                    service?.flushNeutral()
+                                }
+                                updateActiveProfileAndPersist { it.copy(shakeActionConfig = updated) }
+                            },
+                            onStickCurveConfigChanged = { updated ->
+                                stickCurveConfig = updated
+                                updateActiveProfileAndPersist { it.copy(stickCurveConfig = updated) }
+                            },
+                            onTriggerProfileConfigChanged = { updated ->
+                                triggerProfileConfig = updated
+                                updateActiveProfileAndPersist { it.copy(triggerProfileConfig = updated) }
+                            },
                             onVolumeButtonConfigChanged = { updated ->
                                 volumeButtonConfig = updated
                                 clearVolumeKeys()
@@ -533,6 +583,7 @@ class MainActivity : ComponentActivity() {
                             onQuitApp = {
                                 gyroController.release()
                                 tiltController.release()
+                                clearShakeAction()
                                 clearVolumeKeys()
                                 service?.quitAndTeardown()
                                 if (isBound) {
@@ -547,6 +598,7 @@ class MainActivity : ComponentActivity() {
                                     surfaceResetNonce++
                                     gyroController.release()
                                     tiltController.release()
+                                    clearShakeAction()
                                     clearActiveMotionOutputs(recenterTilt = false)
                                     clearVolumeKeys()
                                     service?.flushNeutral()
@@ -761,7 +813,10 @@ class MainActivity : ComponentActivity() {
             gyroConfig = gyroConfig,
             tiltSteeringConfig = tiltSteeringConfig,
             volumeButtonConfig = volumeButtonConfig,
-            hapticsConfig = hapticsConfig
+            hapticsConfig = hapticsConfig,
+            stickCurveConfig = stickCurveConfig,
+            triggerProfileConfig = triggerProfileConfig,
+            shakeActionConfig = shakeActionConfig
         )
     }
 
@@ -803,6 +858,9 @@ class MainActivity : ComponentActivity() {
         activeLayout = resolvedLayout
         gyroConfig = profile.gyroConfig
         tiltSteeringConfig = profile.tiltSteeringConfig
+        shakeActionConfig = profile.shakeActionConfig
+        stickCurveConfig = profile.stickCurveConfig
+        triggerProfileConfig = profile.triggerProfileConfig
         volumeButtonConfig = profile.volumeButtonConfig
         hapticsConfig = profile.hapticsConfig
         if (::hapticsEngine.isInitialized) {
@@ -818,6 +876,7 @@ class MainActivity : ComponentActivity() {
         surfaceResetNonce++
         if (::gyroController.isInitialized) gyroController.release()
         if (::tiltController.isInitialized) tiltController.release()
+        clearShakeAction()
         clearActiveMotionOutputs(recenterTilt = recenterTilt)
         clearVolumeKeys()
         hidService?.flushNeutral()
@@ -863,11 +922,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun pushCombinedHardwareMask(eventTimeMs: Long, isPressEdge: Boolean) {
+        hardwareInputBridge.setMask(
+            mask = volumeKeyMapper.packedMask or shakePackedMask,
+            eventTimeMs = eventTimeMs,
+            isPressEdge = isPressEdge
+        )
+    }
+
+    private fun clearShakeAction() {
+        shakePackedMask = 0
+        if (::shakeController.isInitialized) {
+            shakeController.release()
+        }
+        pushCombinedHardwareMask(0L, false)
+    }
+
     private fun clearVolumeKeys() {
         volumeReleaseHandler.removeCallbacks(releaseVolUpRunnable)
         volumeReleaseHandler.removeCallbacks(releaseVolDownRunnable)
         volumeKeyMapper.clear()
-        hardwareInputBridge.setMask(0, 0L, false)
+        pushCombinedHardwareMask(0L, false)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -892,8 +967,7 @@ class MainActivity : ComponentActivity() {
                 nowUptimeMs = nowMs
             )
             if (volumeKeyMapper.lastStateChanged) {
-                hardwareInputBridge.setMask(
-                    mask = volumeKeyMapper.packedMask,
+                pushCombinedHardwareMask(
                     eventTimeMs = nowMs,
                     isPressEdge = volumeKeyMapper.lastEdgeWasPress
                 )
@@ -917,6 +991,7 @@ class MainActivity : ComponentActivity() {
             surfaceResetNonce++
             if (::gyroController.isInitialized) gyroController.release()
             if (::tiltController.isInitialized) tiltController.release()
+            clearShakeAction()
             clearActiveMotionOutputs(recenterTilt = false)
             clearVolumeKeys()
             hidService?.flushNeutral()
@@ -930,6 +1005,7 @@ class MainActivity : ComponentActivity() {
         surfaceResetNonce++
         gyroController.release()
         tiltController.release()
+        clearShakeAction()
         clearActiveMotionOutputs(recenterTilt = false)
         clearVolumeKeys()
         hidService?.flushNeutral()
@@ -941,6 +1017,7 @@ class MainActivity : ComponentActivity() {
         isWindowFocused = false
         gyroController.release()
         tiltController.release()
+        clearShakeAction()
         clearActiveMotionOutputs(recenterTilt = false)
         clearVolumeKeys()
         hidService?.flushNeutral()
@@ -957,6 +1034,7 @@ class MainActivity : ComponentActivity() {
         isResumed = false
         gyroController.release()
         tiltController.release()
+        clearShakeAction()
         clearVolumeKeys()
         persistenceChannel.close()
         layoutRepository.close()

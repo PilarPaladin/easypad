@@ -17,6 +17,8 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.pilarpaladin.easypad.data.StickCurveConfig
+import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.DynamicStickVisualState
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
@@ -40,6 +42,7 @@ import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TiltBlendMode
 import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
+import io.github.pilarpaladin.easypad.model.TriggerMode
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import io.github.pilarpaladin.easypad.transport.GamepadTransport
 
@@ -52,6 +55,8 @@ fun GamepadSurface(
     gyroDelta: GyroAimMapper.GyroDelta,
     tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
     tiltSteerX: Float = 0f,
+    stickCurveConfig: StickCurveConfig = StickCurveConfig(),
+    triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     hardwareInputBridge: HardwareInputBridge? = null,
     resetNonce: Int = 0,
     interactive: Boolean = true,
@@ -65,6 +70,7 @@ fun GamepadSurface(
             view.haptics = haptics
             view.interactive = interactive
             view.bindHardwareInputBridge(hardwareInputBridge)
+            view.updateInputTuning(stickCurveConfig, triggerProfileConfig)
             view.updateMotion(gyroConfig, gyroDelta, tiltSteeringConfig, tiltSteerX)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
@@ -95,6 +101,8 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     private var gyroDelta: GyroAimMapper.GyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
     private var tiltConfig: TiltSteeringConfig = TiltSteeringConfig()
     private var tiltSteerX: Float = 0f
+    private var stickCurveConfig: StickCurveConfig = StickCurveConfig()
+    private var triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig()
     private var hardwareInputBridge: HardwareInputBridge? = null
     private var hardwareInputMask: Int = 0
 
@@ -219,6 +227,20 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 haptics?.playDigitalPress()
             }
             invalidate()
+        }
+    }
+
+    fun updateInputTuning(
+        newStickCurveConfig: StickCurveConfig,
+        newTriggerProfileConfig: TriggerProfileConfig
+    ) {
+        if (stickCurveConfig != newStickCurveConfig) {
+            stickCurveConfig = newStickCurveConfig
+            router.stickCurveConfig = newStickCurveConfig
+        }
+        if (triggerProfileConfig != newTriggerProfileConfig) {
+            triggerProfileConfig = newTriggerProfileConfig
+            router.triggerProfileConfig = newTriggerProfileConfig
         }
     }
 
@@ -813,18 +835,28 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
 
         val triggerPressedBmpPaint = pressedTriggerBitmapPaintFor(el.side)
+        val verticalAnalogFill = triggerProfileConfig.modeFor(el.side) == TriggerMode.PROGRESSIVE
         if (layout.usesConsoleArt()) {
             val bmp = artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(layout.effectiveArtPack(), el.side))
             if (bmp != null) {
                 canvas.drawBitmap(bmp, null, scratchRect, if (valNorm >= 0.99f) triggerPressedBmpPaint else bitmapPaint)
                 if (pressed && valNorm < 0.99f) {
                     canvas.save()
-                    canvas.clipRect(
-                        scratchRect.left,
-                        scratchRect.top,
-                        scratchRect.left + scratchRect.width() * valNorm,
-                        scratchRect.bottom
-                    )
+                    if (verticalAnalogFill) {
+                        canvas.clipRect(
+                            scratchRect.left,
+                            scratchRect.top,
+                            scratchRect.right,
+                            scratchRect.top + scratchRect.height() * valNorm
+                        )
+                    } else {
+                        canvas.clipRect(
+                            scratchRect.left,
+                            scratchRect.top,
+                            scratchRect.left + scratchRect.width() * valNorm,
+                            scratchRect.bottom
+                        )
+                    }
                     canvas.drawBitmap(bmp, null, scratchRect, triggerPressedBmpPaint)
                     canvas.restore()
                 }
@@ -844,14 +876,23 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
             if (valNorm >= 0.99f) {
                 canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
             } else {
-                // Visual analog fill bar proportional to pull depth
+                // Visual analog fill bar proportional to pull depth (vertical for Analog Slide, horizontal for progressive)
                 canvas.save()
-                canvas.clipRect(
-                    scratchRect.left,
-                    scratchRect.top,
-                    scratchRect.left + scratchRect.width() * valNorm,
-                    scratchRect.bottom
-                )
+                if (verticalAnalogFill) {
+                    canvas.clipRect(
+                        scratchRect.left,
+                        scratchRect.top,
+                        scratchRect.right,
+                        scratchRect.top + scratchRect.height() * valNorm
+                    )
+                } else {
+                    canvas.clipRect(
+                        scratchRect.left,
+                        scratchRect.top,
+                        scratchRect.left + scratchRect.width() * valNorm,
+                        scratchRect.bottom
+                    )
+                }
                 canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
                 canvas.restore()
             }
@@ -887,7 +928,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         canvas.drawRoundRect(scratchRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
         canvas.drawRoundRect(scratchRect, pillH * 0.5f, pillH * 0.5f, strokePaint)
         canvas.drawText(
-            prog.rawValue.toString(),
+            RAW_TRIGGER_STRINGS[prog.rawValue.coerceIn(0, 255)],
             scratchRect.centerX(),
             scratchRect.centerY() + pillTextPaint.textSize * 0.35f,
             pillTextPaint
@@ -928,12 +969,17 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                     val valNorm = maxOf(touchNorm, hwNorm)
                     scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                     val trigPressedBmpPaint = pressedTriggerBitmapPaintFor(side)
+                    val verticalAnalogFill = triggerProfileConfig.modeFor(side) == TriggerMode.PROGRESSIVE
                     val trigBmp = if (useArt) artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(pack, side)) else null
                     if (trigBmp != null) {
                         canvas.drawBitmap(trigBmp, null, scratchRect, if (valNorm >= 0.99f) trigPressedBmpPaint else bitmapPaint)
                         if (valNorm > 0f && valNorm < 0.99f) {
                             canvas.save()
-                            canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                            if (verticalAnalogFill) {
+                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
+                            } else {
+                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                            }
                             canvas.drawBitmap(trigBmp, null, scratchRect, trigPressedBmpPaint)
                             canvas.restore()
                         }
@@ -947,7 +993,11 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                                 canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                             } else {
                                 canvas.save()
-                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                if (verticalAnalogFill) {
+                                    canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
+                                } else {
+                                    canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                }
                                 canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                                 canvas.restore()
                             }
@@ -1032,5 +1082,10 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 }
             }
         }
+    }
+
+    companion object {
+        // Pre-allocated lookup table so drawProgressiveReadout allocates zero Strings at 120 Hz
+        private val RAW_TRIGGER_STRINGS = Array(256) { it.toString() }
     }
 }

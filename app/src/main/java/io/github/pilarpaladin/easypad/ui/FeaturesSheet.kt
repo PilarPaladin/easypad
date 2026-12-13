@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.data.ShakeActionConfig
+import io.github.pilarpaladin.easypad.data.StickCurveConfig
+import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
 import io.github.pilarpaladin.easypad.model.HapticsStrength
@@ -50,12 +53,20 @@ fun FeaturesSheet(
     tiltSteeringConfig: TiltSteeringConfig,
     isTiltAvailable: Boolean,
     tiltSensorSource: String,
+    shakeActionConfig: ShakeActionConfig = ShakeActionConfig(),
+    isShakeAvailable: Boolean = false,
+    shakeSensorSource: String = "Unavailable",
+    stickCurveConfig: StickCurveConfig = StickCurveConfig(),
+    triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     volumeButtonConfig: VolumeButtonConfig,
     hapticsConfig: HapticsConfig,
     isVibratorAvailable: Boolean,
     onGyroConfigChanged: (GyroConfig) -> Unit,
     onTiltSteeringConfigChanged: (TiltSteeringConfig) -> Unit,
     onRecenterTiltSteering: () -> Unit,
+    onShakeActionConfigChanged: (ShakeActionConfig) -> Unit = {},
+    onStickCurveConfigChanged: (StickCurveConfig) -> Unit = {},
+    onTriggerProfileConfigChanged: (TriggerProfileConfig) -> Unit = {},
     onVolumeButtonConfigChanged: (VolumeButtonConfig) -> Unit,
     onHapticsConfigChanged: (HapticsConfig) -> Unit,
     onTestHapticPulse: (HapticsStrength) -> Unit,
@@ -108,9 +119,13 @@ fun FeaturesSheet(
                             tiltConfig = tiltSteeringConfig,
                             isTiltAvailable = isTiltAvailable,
                             tiltSensorSource = tiltSensorSource,
+                            shakeConfig = shakeActionConfig,
+                            isShakeAvailable = isShakeAvailable,
+                            shakeSensorSource = shakeSensorSource,
                             onConfigChanged = onGyroConfigChanged,
                             onTiltConfigChanged = onTiltSteeringConfigChanged,
-                            onRecenterTilt = onRecenterTiltSteering
+                            onRecenterTilt = onRecenterTiltSteering,
+                            onShakeConfigChanged = onShakeActionConfigChanged
                         )
 
                         FeaturesTab.BUTTONS_AND_KEYS -> Box(
@@ -124,7 +139,12 @@ fun FeaturesSheet(
                             )
                         }
 
-                        FeaturesTab.STICKS_AND_TRIGGERS -> SticksAndTriggersPlaceholder()
+                        FeaturesTab.STICKS_AND_TRIGGERS -> SticksAndTriggersSettingsPanel(
+                            stickCurveConfig = stickCurveConfig,
+                            triggerProfileConfig = triggerProfileConfig,
+                            onStickCurveConfigChanged = onStickCurveConfigChanged,
+                            onTriggerProfileConfigChanged = onTriggerProfileConfigChanged
+                        )
 
                         FeaturesTab.DISPLAY_AND_HAPTICS -> DisplayAndHapticsTab(
                             hapticsConfig = hapticsConfig,
@@ -211,45 +231,6 @@ private fun FeaturesTabBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SticksAndTriggersPlaceholder() {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Sticks & Triggers",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF282D3A))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "Coming Soon",
-                    color = Color(0xFF8AB4F8),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-        Text(
-            text = "Thumbstick deadzones, response curves, and analog trigger tuning will live here.",
-            color = Color(0xFF9AA0B0),
-            fontSize = 12.sp
-        )
     }
 }
 

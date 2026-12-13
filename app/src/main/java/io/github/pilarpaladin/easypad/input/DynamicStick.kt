@@ -1,13 +1,27 @@
 package io.github.pilarpaladin.easypad.input
 
+import io.github.pilarpaladin.easypad.data.StickResponseCurve
 import io.github.pilarpaladin.easypad.model.StickAnchorMode
 import kotlin.math.hypot
+
+/**
+ * Pre-allocated mutable output container for zero-allocation hot-path stick evaluation in [TouchRouter].
+ */
+class MutableStickOutput {
+    var x: Float = 0f
+    var y: Float = 0f
+    var clampedCapX: Float = 0f
+    var clampedCapY: Float = 0f
+    var atOuterRim: Boolean = false
+    var anchorX: Float = 0f
+    var anchorY: Float = 0f
+}
 
 /**
  * Pure math for thumbsticks (fixed & dynamic):
  * - Spawns centered at initial touchdown (anchorX, anchorY) reading (0, 0).
  * - Supports STATIONARY anchor (fixed at touchdown) and FOLLOWING anchor (tows smoothly past throwRadiusPx).
- * - Configurable circular deadzone with smooth linear rescaling from 0% to 100%.
+ * - Configurable radial inner & outer deadzones plus [StickResponseCurve] rescaling.
  * - Circular magnitude clamping to [0, 1] beyond throwRadiusPx.
  */
 object DynamicStickMath {
@@ -23,21 +37,36 @@ object DynamicStickMath {
         val anchorY: Float = 0f
     )
 
-    fun evaluate(
+    /**
+     * Zero-allocation hot-path evaluation writing results directly into [out].
+     */
+    fun evaluateInto(
+        out: MutableStickOutput,
         px: Float,
         py: Float,
         anchorX: Float,
         anchorY: Float,
         throwRadiusPx: Float,
         deadzoneFraction: Float = DEFAULT_DEADZONE_FRACTION,
+        outerDeadzoneFraction: Float = 1.0f,
+        curve: StickResponseCurve = StickResponseCurve.LINEAR,
         anchorMode: StickAnchorMode = StickAnchorMode.STATIONARY,
         surfaceWidthPx: Float = Float.MAX_VALUE,
         surfaceHeightPx: Float = Float.MAX_VALUE
-    ): StickOutput {
-        if (throwRadiusPx <= 0f) {
-            return StickOutput(0f, 0f, anchorX, anchorY, false, anchorX, anchorY)
+    ) {
+        if (!throwRadiusPx.isFinite() || throwRadiusPx <= 0f) {
+            out.x = 0f
+            out.y = 0f
+            out.clampedCapX = anchorX
+            out.clampedCapY = anchorY
+            out.atOuterRim = false
+            out.anchorX = anchorX
+            out.anchorY = anchorY
+            return
         }
-        val dz = deadzoneFraction.coerceIn(0f, 0.45f)
+        val innerDz = if (deadzoneFraction.isFinite()) deadzoneFraction.coerceIn(0f, 0.45f) else 0f
+        val outerDz = if (outerDeadzoneFraction.isFinite()) outerDeadzoneFraction.coerceIn(0.01f, 1.0f) else 1.0f
+
         var ax = anchorX
         var ay = anchorY
         var dx = px - ax
@@ -61,23 +90,58 @@ object DynamicStickMath {
         val capX = ax + dirX * capDist
         val capY = ay + dirY * capDist
 
-        if (dz > 0f && normDist <= dz) {
-            return StickOutput(0f, 0f, capX, capY, false, ax, ay)
-        }
+        val shaped = StickResponseMath.shapeMagnitude(
+            rawMagnitude = normDist,
+            innerDeadzone = innerDz,
+            outerDeadzone = outerDz,
+            curve = curve
+        )
 
-        val rescaled = if (dz > 0f) {
-            ((normDist - dz) / (1f - dz)).coerceIn(0f, 1f)
-        } else {
-            normDist.coerceIn(0f, 1f)
-        }
+        out.x = if (shaped > 0f) (dirX * shaped).coerceIn(-1f, 1f) else 0f
+        out.y = if (shaped > 0f) (dirY * shaped).coerceIn(-1f, 1f) else 0f
+        out.clampedCapX = capX
+        out.clampedCapY = capY
+        out.atOuterRim = shaped >= 0.99f || normDist >= outerDz.coerceAtMost(0.99f)
+        out.anchorX = ax
+        out.anchorY = ay
+    }
+
+    fun evaluate(
+        px: Float,
+        py: Float,
+        anchorX: Float,
+        anchorY: Float,
+        throwRadiusPx: Float,
+        deadzoneFraction: Float = DEFAULT_DEADZONE_FRACTION,
+        anchorMode: StickAnchorMode = StickAnchorMode.STATIONARY,
+        surfaceWidthPx: Float = Float.MAX_VALUE,
+        surfaceHeightPx: Float = Float.MAX_VALUE,
+        outerDeadzoneFraction: Float = 1.0f,
+        curve: StickResponseCurve = StickResponseCurve.LINEAR
+    ): StickOutput {
+        val scratch = MutableStickOutput()
+        evaluateInto(
+            out = scratch,
+            px = px,
+            py = py,
+            anchorX = anchorX,
+            anchorY = anchorY,
+            throwRadiusPx = throwRadiusPx,
+            deadzoneFraction = deadzoneFraction,
+            outerDeadzoneFraction = outerDeadzoneFraction,
+            curve = curve,
+            anchorMode = anchorMode,
+            surfaceWidthPx = surfaceWidthPx,
+            surfaceHeightPx = surfaceHeightPx
+        )
         return StickOutput(
-            x = (dirX * rescaled).coerceIn(-1f, 1f),
-            y = (dirY * rescaled).coerceIn(-1f, 1f),
-            clampedCapX = capX,
-            clampedCapY = capY,
-            atOuterRim = normDist >= 0.99f,
-            anchorX = ax,
-            anchorY = ay
+            x = scratch.x,
+            y = scratch.y,
+            clampedCapX = scratch.clampedCapX,
+            clampedCapY = scratch.clampedCapY,
+            atOuterRim = scratch.atOuterRim,
+            anchorX = scratch.anchorX,
+            anchorY = scratch.anchorY
         )
     }
 }
