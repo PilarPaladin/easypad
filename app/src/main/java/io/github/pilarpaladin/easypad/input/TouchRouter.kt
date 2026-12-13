@@ -1,5 +1,6 @@
 package io.github.pilarpaladin.easypad.input
 
+import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadState
@@ -465,8 +466,57 @@ class TouchRouter {
                             if (memberIdx < 32) {
                                 controlClusterMemberMask[bitIndex] = controlClusterMemberMask[bitIndex] or (1 shl memberIdx)
                             }
-                            val btn = el.members[memberIdx].button
-                            mask = mask or (1 shl btn.bitIndex)
+                            val m = el.members[memberIdx]
+                            when (m.kind) {
+                                ClusterMemberKind.BUTTON -> {
+                                    mask = mask or (1 shl m.button.bitIndex)
+                                }
+                                ClusterMemberKind.DPAD_ARM -> {
+                                    when (m.dpadArm) {
+                                        DpadArm.UP -> dpadUp = true
+                                        DpadArm.DOWN -> dpadDown = true
+                                        DpadArm.LEFT -> dpadLeft = true
+                                        DpadArm.RIGHT -> dpadRight = true
+                                        null -> Unit
+                                    }
+                                }
+                                ClusterMemberKind.TRIGGER -> {
+                                    val side = m.triggerSide ?: TriggerSide.LEFT
+                                    if (m.triggerMode == TriggerMode.PROGRESSIVE) {
+                                        val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minOf(rc.width, rc.height))
+                                        val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minOf(rc.width, rc.height))
+                                        val raw = ProgressiveTriggerMath.evaluateRaw(
+                                            startX = downX,
+                                            startY = downY,
+                                            currentX = px,
+                                            currentY = py,
+                                            controlMinDimPx = minOf(mw, mh),
+                                            surfaceWidthPx = surfaceWidthPx,
+                                            surfaceHeightPx = surfaceHeightPx
+                                        )
+                                        val norm = ProgressiveTriggerMath.rawToNormalized(raw)
+                                        if (norm > controlTriggerVal[bitIndex]) {
+                                            controlTriggerVal[bitIndex] = norm
+                                        }
+                                        if (side == TriggerSide.LEFT) {
+                                            lt = maxOf(lt, norm)
+                                            leftProgRaw = maxOf(leftProgRaw, raw)
+                                            leftProgressiveTrigger.active = true
+                                            leftProgressiveTrigger.controlIndex = bitIndex
+                                            leftProgressiveTrigger.rawValue = raw
+                                        } else {
+                                            rt = maxOf(rt, norm)
+                                            rightProgRaw = maxOf(rightProgRaw, raw)
+                                            rightProgressiveTrigger.active = true
+                                            rightProgressiveTrigger.controlIndex = bitIndex
+                                            rightProgressiveTrigger.rawValue = raw
+                                        }
+                                    } else {
+                                        controlTriggerVal[bitIndex] = 1f
+                                        if (side == TriggerSide.LEFT) lt = 1f else rt = 1f
+                                    }
+                                }
+                            }
                         }
                     }
                     is ControlElement.Dpad -> {

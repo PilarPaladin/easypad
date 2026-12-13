@@ -248,4 +248,98 @@ class EditorGeometryTest {
         assertEquals(0.18f, EditorGeometry.nextStickDeadzone(0.12f), 0.001f)
         assertEquals(0.0f, EditorGeometry.nextStickDeadzone(0.18f), 0.001f)
     }
+
+    @Test
+    fun expandedControlsGeneralizedClustersAndLosslessUngroupingWork() {
+        val w = 1920f
+        val h = 1080f
+
+        // Individual D-pad buttons & standalone digital L2/R2
+        val dUp = EditorGeometry.createSingleControl("dpad_up") as ControlElement.DpadButton
+        val dRight = EditorGeometry.createSingleControl("dpad_right") as ControlElement.DpadButton
+        assertEquals(io.github.pilarpaladin.easypad.model.DpadArm.UP, dUp.arm)
+        assertEquals(io.github.pilarpaladin.easypad.model.DpadArm.RIGHT, dRight.arm)
+
+        val l2Btn = EditorGeometry.createSingleControl("l2_btn") as ControlElement.Button
+        val r2Btn = EditorGeometry.createSingleControl("r2_btn") as ControlElement.Button
+        assertEquals(GamepadButton.L2, l2Btn.button)
+        assertEquals(GamepadButton.R2, r2Btn.button)
+        assertTrue(l2Btn.resolvesAsRectangular())
+        assertTrue(r2Btn.resolvesAsRectangular())
+
+        // All 4 shoulder pair groups support clustering, trigger-mode toggle, and lossless ungrouping
+        val shoulderKinds = listOf(
+            "shoulder_left_stacked",
+            "shoulder_right_stacked",
+            "shoulder_left_side",
+            "shoulder_right_side"
+        )
+        for (kind in shoulderKinds) {
+            val clustered = EditorGeometry.createGroupControls(kind, asCluster = true, w, h)
+                .single() as ControlElement.Cluster
+            assertTrue("Shoulder cluster $kind must contain trigger", EditorGeometry.clusterHasTriggers(clustered))
+            assertTrue("Rectangular shoulder cluster must allow edge stretch", !EditorGeometry.isAspectLockedControl(clustered))
+
+            val toggled = EditorGeometry.toggleClusterTriggerMode(clustered)
+            val ungrouped = EditorGeometry.ungroupCluster(listOf(toggled), 0, w, h)
+            assertEquals(2, ungrouped.size)
+            val trig = ungrouped.filterIsInstance<ControlElement.Trigger>().single()
+            val bumper = ungrouped.filterIsInstance<ControlElement.Button>().single()
+            assertEquals(TriggerMode.PROGRESSIVE, trig.mode)
+            assertTrue(bumper.resolvesAsRectangular())
+        }
+
+        // 4-Button D-Pad supports clustering and lossless ungrouping into 4 DpadButtons
+        val dpadCluster = EditorGeometry.createGroupControls("dpad_4btn", asCluster = true, w, h)
+            .single() as ControlElement.Cluster
+        assertEquals(4, dpadCluster.members.size)
+        val ungroupedDpad = EditorGeometry.ungroupCluster(listOf(dpadCluster), 0, w, h)
+        assertEquals(4, ungroupedDpad.filterIsInstance<ControlElement.DpadButton>().size)
+    }
+
+    @Test
+    fun editorHistoryCoalescesContinuousGesturesAndSupportsUndoRedo() {
+        val history = EditorHistory()
+        val base = BuiltInPresets.XBOX.copy(id = "user_hist", isBuiltIn = false)
+        val mid1 = base.copy(name = "Step 1")
+        val mid2 = base.copy(name = "Step 2")
+        val finalDrag = base.copy(name = "Final Drag")
+
+        // Continuous drag produces ONLY 1 undo step
+        history.beginGesture(base)
+        // Multiple intermediate frames happen without pushing to history
+        history.endGesture(finalDrag)
+        assertEquals(1, history.undoDepth)
+
+        // Discrete edit adds 2nd undo step
+        history.recordDiscreteChange(finalDrag, mid1)
+        assertEquals(2, history.undoDepth)
+
+        val undo1 = history.undo(mid1)
+        assertEquals(finalDrag, undo1)
+        assertTrue(history.canRedo)
+
+        val undo2 = history.undo(finalDrag)
+        assertEquals(base, undo2)
+        assertTrue(!history.canUndo)
+
+        val redo1 = history.redo(base)
+        assertEquals(finalDrag, redo1)
+
+        // New discrete change clears redo stack
+        history.recordDiscreteChange(finalDrag, mid2)
+        assertTrue(!history.canRedo)
+    }
+
+    @Test
+    fun wcagRelativeLuminanceThresholdUses018Cutoff() {
+        // Pure dark slate -> white text
+        assertTrue(!io.github.pilarpaladin.easypad.ui.VectorGlyphDrawer.shouldUseDarkText(0xFF2A2C34.toInt()))
+        // Cobalt accent (#4285F4, L ~ 0.24 > 0.18) -> dark text for WCAG AA contrast
+        assertTrue(io.github.pilarpaladin.easypad.ui.VectorGlyphDrawer.shouldUseDarkText(0xFF4285F4.toInt()))
+        // Bright yellow (#FACC15) -> dark text
+        assertTrue(io.github.pilarpaladin.easypad.ui.VectorGlyphDrawer.shouldUseDarkText(0xFFFACC15.toInt()))
+        // Deep emerald (#107C10, L ~ 0.14 < 0.18) -> white text
+        assertTrue(!io.github.pilarpaladin.easypad.ui.VectorGlyphDrawer.shouldUseDarkText(0xFF107C10.toInt()))
+    }
 }

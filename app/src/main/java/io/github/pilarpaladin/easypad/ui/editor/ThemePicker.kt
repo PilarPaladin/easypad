@@ -17,12 +17,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +38,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +49,7 @@ import io.github.pilarpaladin.easypad.model.GlyphStyle
 import io.github.pilarpaladin.easypad.model.LayoutTheme
 import io.github.pilarpaladin.easypad.model.RenderMode
 import io.github.pilarpaladin.easypad.ui.SettingToggleRow
+import java.util.Locale
 
 enum class ColorSlot(val label: String) { REST("Resting"), PRESSED("Pressed"), STROKE("Border") }
 
@@ -51,28 +60,78 @@ fun AppearanceEditorPage(
 ) {
     var activeSlot by remember { mutableStateOf(ColorSlot.PRESSED) }
 
-    val activeArgb = when (activeSlot) {
-        ColorSlot.REST -> layout.theme.restFillArgb
-        ColorSlot.PRESSED -> layout.theme.pressedFillArgb
-        ColorSlot.STROKE -> layout.theme.strokeArgb
+    fun slotArgb(theme: LayoutTheme, slot: ColorSlot): Int = when (slot) {
+        ColorSlot.REST -> theme.restFillArgb
+        ColorSlot.PRESSED -> theme.pressedFillArgb
+        ColorSlot.STROKE -> theme.strokeArgb
     }
 
-    // Preserve hue state independently when dragging through black/white/gray
-    val initialHsv = remember(activeSlot) {
-        FloatArray(3).also { AndroidColor.colorToHSV(activeArgb, it) }
-    }
-    var hue by remember(activeSlot) { mutableFloatStateOf(initialHsv[0]) }
-    var sat by remember(activeSlot) { mutableFloatStateOf(initialHsv[1]) }
-    var value by remember(activeSlot) { mutableFloatStateOf(initialHsv[2]) }
+    val activeArgb = slotArgb(layout.theme, activeSlot)
 
-    fun emitColor(h: Float, s: Float, v: Float) {
-        val argb = AndroidColor.HSVToColor(floatArrayOf(h, s, v))
-        val newTheme = when (activeSlot) {
-            ColorSlot.REST -> layout.theme.copy(restFillArgb = argb)
-            ColorSlot.PRESSED -> layout.theme.copy(pressedFillArgb = argb)
-            ColorSlot.STROKE -> layout.theme.copy(strokeArgb = argb)
+    // True sticky hue map per slot: preserves chosen hue across slot switches AND through black/white/gray
+    val stickyHueMap = remember {
+        mutableStateMapOf<ColorSlot, Float>().apply {
+            val tmp = FloatArray(3)
+            for (slot in ColorSlot.entries) {
+                AndroidColor.colorToHSV(slotArgb(layout.theme, slot), tmp)
+                this[slot] = if (tmp[1] > 0.001f && tmp[2] > 0.001f) tmp[0] else 217f
+            }
         }
-        onLayoutUpdated(layout.copy(theme = newTheme, savedCustomTheme = newTheme))
+    }
+
+    var hue by remember { mutableFloatStateOf(stickyHueMap[activeSlot] ?: 217f) }
+    var sat by remember {
+        mutableFloatStateOf(FloatArray(3).also { AndroidColor.colorToHSV(activeArgb, it) }[1])
+    }
+    var value by remember {
+        mutableFloatStateOf(FloatArray(3).also { AndroidColor.colorToHSV(activeArgb, it) }[2])
+    }
+    var alphaByte by remember { mutableIntStateOf((activeArgb ushr 24) and 0xFF) }
+    var hexInput by remember { mutableStateOf(formatArgbHex(activeArgb)) }
+    var hexError by remember { mutableStateOf(false) }
+
+    // Synchronize HSV & hex text cleanly when switching color slots (keeping sticky hue for achromatic colors)
+    LaunchedEffect(activeSlot) {
+        val current = slotArgb(layout.theme, activeSlot)
+        val hsv = FloatArray(3)
+        AndroidColor.colorToHSV(current, hsv)
+        if (hsv[1] > 0.001f && hsv[2] > 0.001f) {
+            hue = hsv[0]
+            stickyHueMap[activeSlot] = hsv[0]
+        } else {
+            hue = stickyHueMap[activeSlot] ?: hue
+        }
+        sat = hsv[1]
+        value = hsv[2]
+        alphaByte = (current ushr 24) and 0xFF
+        hexInput = formatArgbHex(current)
+        hexError = false
+    }
+
+    val latestLayout by rememberUpdatedState(layout)
+    val latestOnLayoutUpdated by rememberUpdatedState(onLayoutUpdated)
+    val latestActiveSlot by rememberUpdatedState(activeSlot)
+    val latestHue by rememberUpdatedState(hue)
+    val latestSat by rememberUpdatedState(sat)
+    val latestValue by rememberUpdatedState(value)
+    val latestAlpha by rememberUpdatedState(alphaByte)
+
+    fun applyArgbToSlot(argb: Int) {
+        val cur = latestLayout
+        val newTheme = when (latestActiveSlot) {
+            ColorSlot.REST -> cur.theme.copy(restFillArgb = argb)
+            ColorSlot.PRESSED -> cur.theme.copy(pressedFillArgb = argb)
+            ColorSlot.STROKE -> cur.theme.copy(strokeArgb = argb)
+        }
+        latestOnLayoutUpdated(cur.copy(theme = newTheme, savedCustomTheme = newTheme))
+    }
+
+    fun emitColor(h: Float, s: Float, v: Float, a: Int = latestAlpha) {
+        stickyHueMap[latestActiveSlot] = h
+        val argb = AndroidColor.HSVToColor(a.coerceIn(0, 255), floatArrayOf(h, s, v))
+        hexInput = formatArgbHex(argb)
+        hexError = false
+        applyArgbToSlot(argb)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -262,15 +321,17 @@ fun AppearanceEditorPage(
                         .clickable {
                             onLayoutUpdated(layout.copy(theme = presetTheme))
                             val hsv = FloatArray(3)
-                            val target = when (activeSlot) {
-                                ColorSlot.REST -> presetTheme.restFillArgb
-                                ColorSlot.PRESSED -> presetTheme.pressedFillArgb
-                                ColorSlot.STROKE -> presetTheme.strokeArgb
-                            }
+                            val target = slotArgb(presetTheme, activeSlot)
                             AndroidColor.colorToHSV(target, hsv)
-                            hue = hsv[0]
+                            if (hsv[1] > 0.001f && hsv[2] > 0.001f) {
+                                hue = hsv[0]
+                                stickyHueMap[activeSlot] = hsv[0]
+                            }
                             sat = hsv[1]
                             value = hsv[2]
+                            alphaByte = (target ushr 24) and 0xFF
+                            hexInput = formatArgbHex(target)
+                            hexError = false
                         }
                 )
             }
@@ -308,7 +369,7 @@ fun AppearanceEditorPage(
             }
         }
 
-        // Saturation / Value square (preserves hue even at pure black/white/gray)
+        // Saturation / Value square (preserves sticky hue even at pure black/white/gray; stable pointerInput)
         val pureHueColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, 1f, 1f)))
         Canvas(
             modifier = Modifier
@@ -316,23 +377,23 @@ fun AppearanceEditorPage(
                 .height(100.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.dp, Color(0xFF454A59), RoundedCornerShape(8.dp))
-                .pointerInput(activeSlot, hue) {
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val s = (offset.x / size.width).coerceIn(0f, 1f)
                         val v = (1f - offset.y / size.height).coerceIn(0f, 1f)
                         sat = s
                         value = v
-                        emitColor(hue, s, v)
+                        emitColor(latestHue, s, v)
                     }
                 }
-                .pointerInput(activeSlot, hue) {
+                .pointerInput(Unit) {
                     detectDragGestures { change, _ ->
                         change.consume()
                         val s = (change.position.x / size.width).coerceIn(0f, 1f)
                         val v = (1f - change.position.y / size.height).coerceIn(0f, 1f)
                         sat = s
                         value = v
-                        emitColor(hue, s, v)
+                        emitColor(latestHue, s, v)
                     }
                 }
         ) {
@@ -344,7 +405,7 @@ fun AppearanceEditorPage(
             drawCircle(color = Color.Black, radius = 5.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
         }
 
-        // Hue slider
+        // Hue slider (stable pointerInput + updates sticky hue)
         val rainbow = remember {
             listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
         }
@@ -354,19 +415,19 @@ fun AppearanceEditorPage(
                 .height(22.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .border(1.dp, Color(0xFF454A59), RoundedCornerShape(11.dp))
-                .pointerInput(activeSlot, sat, value) {
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val h = ((offset.x / size.width).coerceIn(0f, 1f)) * 360f
                         hue = h
-                        emitColor(h, sat, value)
+                        emitColor(h, latestSat, latestValue)
                     }
                 }
-                .pointerInput(activeSlot, sat, value) {
+                .pointerInput(Unit) {
                     detectDragGestures { change, _ ->
                         change.consume()
                         val h = ((change.position.x / size.width).coerceIn(0f, 1f)) * 360f
                         hue = h
-                        emitColor(h, sat, value)
+                        emitColor(h, latestSat, latestValue)
                     }
                 }
         ) {
@@ -374,5 +435,61 @@ fun AppearanceEditorPage(
             val hx = (hue / 360f) * size.width
             drawCircle(color = Color.White, radius = 9.dp.toPx(), center = Offset(hx, size.height * 0.5f), style = Stroke(2.5.dp.toPx()))
         }
+
+        // #AARRGGBB hex display & editable input
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(activeArgb))
+                    .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+            )
+            OutlinedTextField(
+                value = hexInput,
+                onValueChange = { raw ->
+                    val filtered = raw.uppercase(Locale.US).take(9)
+                    hexInput = filtered
+                    val parsed = LayoutTheme.parseHexColorOrNull(filtered)
+                    if (parsed != null) {
+                        hexError = false
+                        val hsv = FloatArray(3)
+                        AndroidColor.colorToHSV(parsed, hsv)
+                        if (hsv[1] > 0.001f && hsv[2] > 0.001f) {
+                            hue = hsv[0]
+                            stickyHueMap[activeSlot] = hsv[0]
+                        }
+                        sat = hsv[1]
+                        value = hsv[2]
+                        alphaByte = (parsed ushr 24) and 0xFF
+                        applyArgbToSlot(parsed)
+                    } else {
+                        hexError = filtered.isNotEmpty()
+                    }
+                },
+                singleLine = true,
+                isError = hexError,
+                label = { Text("#AARRGGBB", fontSize = 10.sp) },
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color(0xFF8AB4F8),
+                    unfocusedBorderColor = Color(0xFF454A59),
+                    focusedLabelColor = Color(0xFF8AB4F8),
+                    unfocusedLabelColor = Color(0xFF9AA0B0)
+                ),
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
+
+private fun formatArgbHex(argb: Int): String =
+    String.format(Locale.US, "#%08X", argb)

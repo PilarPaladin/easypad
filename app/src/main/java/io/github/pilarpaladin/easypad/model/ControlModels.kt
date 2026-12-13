@@ -105,13 +105,28 @@ data class LayoutTheme(
 }
 
 @Serializable
+enum class ClusterMemberKind { BUTTON, TRIGGER, DPAD_ARM }
+
+@Serializable
 data class ClusterMember(
-    val button: GamepadButton,
+    val button: GamepadButton = GamepadButton.SOUTH,
     val label: String,
     val relX: Float, // relative to cluster center, in [-0.5, 0.5]
     val relY: Float,
-    val relRadius: Float
-)
+    val relRadius: Float = 0.17f,
+    /** Optional relative width/height (in [0, 1] of cluster dimensions) for rectangular bumpers, triggers, or D-pad arms. */
+    val relWidth: Float? = null,
+    val relHeight: Float? = null,
+    val kind: ClusterMemberKind = ClusterMemberKind.BUTTON,
+    val triggerSide: TriggerSide? = null,
+    val triggerMode: TriggerMode = TriggerMode.DIGITAL,
+    val dpadArm: DpadArm? = null,
+    val isRectangular: Boolean = false
+) {
+    fun isRectangularMember(): Boolean =
+        isRectangular || kind == ClusterMemberKind.TRIGGER || kind == ClusterMemberKind.DPAD_ARM ||
+            (relWidth != null && relHeight != null)
+}
 
 @Serializable
 sealed interface ControlElement {

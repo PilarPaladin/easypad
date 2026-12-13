@@ -129,4 +129,33 @@ class AdvancedControlsRouterTest {
         assertFalse(router.onPointerUp(0))
         assertFalse(router.onPointerDown(1, 1800f, 900f)) // empty area
     }
+
+    @Test
+    fun generalizedClustersRouteTriggersBumpersAndFourArmDpad() {
+        val router = TouchRouter()
+        val shoulder = io.github.pilarpaladin.easypad.ui.editor.EditorGeometry
+            .createGroupControls("shoulder_left_stacked", asCluster = true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
+        val dpad4 = io.github.pilarpaladin.easypad.ui.editor.EditorGeometry
+            .createGroupControls("dpad_4btn", asCluster = true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
+
+        val rcShoulder = ResolvedControl(shoulder, cx = 200f, cy = 200f, width = 200f, height = 220f)
+        val rcDpad = ResolvedControl(dpad4, cx = 600f, cy = 500f, width = 240f, height = 240f)
+        router.setControls(listOf(rcShoulder, rcDpad), 1920f, 1080f)
+
+        // Touch upper half of shoulder cluster -> LT trigger (1.0), not LB
+        assertTrue(router.onPointerDown(0, 200f, 140f))
+        assertEquals(1f, router.currentState.leftTrigger, 0.01f)
+        assertFalse(router.currentState.isPressed(GamepadButton.L1))
+
+        // Roll thumb to lower half -> LB bumper pressed, LT released
+        assertTrue(router.onPointerMove(0, 200f, 260f))
+        assertEquals(0f, router.currentState.leftTrigger, 0.01f)
+        assertTrue(router.currentState.isPressed(GamepadButton.L1))
+
+        // Touch upper arm of 4-arm D-pad cluster -> NORTH hat
+        assertTrue(router.onPointerDown(1, 600f, 420f))
+        assertEquals(HatDirection.NORTH, router.currentState.hatDirection)
+    }
 }

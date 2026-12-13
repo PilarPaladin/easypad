@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadLayout
@@ -92,8 +93,18 @@ fun LayoutEditorOverlay(
     var pendingPlacement by remember { mutableStateOf<List<ControlElement>?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showLabelDialog by remember { mutableStateOf(false) }
     var throwPreviewActive by remember { mutableStateOf(false) }
     var throwPreviewNonce by remember { mutableIntStateOf(0) }
+
+    val history = remember(layout.id) { EditorHistory() }
+    var historyVersion by remember(layout.id) { mutableIntStateOf(0) }
+
+    fun commitDiscreteEdit(updated: GamepadLayout) {
+        history.recordDiscreteChange(layout, updated)
+        historyVersion++
+        onLayoutChanged(updated)
+    }
 
     LaunchedEffect(throwPreviewNonce) {
         if (throwPreviewNonce > 0) {
@@ -164,7 +175,10 @@ fun LayoutEditorOverlay(
                                     // Commit on release and auto-select placed item
                                     val liveLayout = latestLayout
                                     val newControls = liveLayout.controls + currentPreview
-                                    latestOnLayoutChanged(liveLayout.copy(controls = newControls))
+                                    val updatedLayout = liveLayout.copy(controls = newControls)
+                                    history.recordDiscreteChange(liveLayout, updatedLayout)
+                                    historyVersion++
+                                    latestOnLayoutChanged(updatedLayout)
                                     selectedIndex = newControls.lastIndex
                                     pendingPlacement = null
                                     break
@@ -193,6 +207,7 @@ fun LayoutEditorOverlay(
 
                         if (activeHandle != null && currentSel in startLayout.controls.indices) {
                             val initial = startLayout.controls[currentSel]
+                            history.beginGesture(startLayout)
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.pressed } ?: break
@@ -208,6 +223,8 @@ fun LayoutEditorOverlay(
                                 }
                                 change.consume()
                             }
+                            history.endGesture(latestLayout)
+                            historyVersion++
                             return@awaitEachGesture
                         }
 
@@ -216,6 +233,7 @@ fun LayoutEditorOverlay(
                         if (hitIdx >= 0) {
                             selectedIndex = hitIdx
                             val initial = startLayout.controls[hitIdx]
+                            history.beginGesture(startLayout)
                             var isPinching = false
                             var cumulativeZoom = 1f
                             var movedEnough = false
@@ -260,6 +278,8 @@ fun LayoutEditorOverlay(
                                     }
                                 }
                             }
+                            history.endGesture(latestLayout)
+                            historyVersion++
                         }
                         // Tapping empty canvas preserves current selection intentionally
                     }
@@ -410,6 +430,36 @@ fun LayoutEditorOverlay(
                         toolsOpen = !toolsOpen
                     }
 
+                    // Gesture-coalesced Undo / Redo pills (read historyVersion to recompose)
+                    val canUndo = remember(historyVersion) { history.canUndo }
+                    val canRedo = remember(historyVersion) { history.canRedo }
+                    if (!toolsOpen) {
+                        EditorPill(
+                            label = "↶",
+                            bg = if (canUndo) Color(0xCC252936) else Color(0x66181A20),
+                            compact = true,
+                            enabled = canUndo
+                        ) {
+                            history.undo(layout)?.let { prev ->
+                                historyVersion++
+                                if (selectedIndex >= prev.controls.size) selectedIndex = -1
+                                onLayoutChanged(prev)
+                            }
+                        }
+                        EditorPill(
+                            label = "↷",
+                            bg = if (canRedo) Color(0xCC252936) else Color(0x66181A20),
+                            compact = true,
+                            enabled = canRedo
+                        ) {
+                            history.redo(layout)?.let { next ->
+                                historyVersion++
+                                if (selectedIndex >= next.controls.size) selectedIndex = -1
+                                onLayoutChanged(next)
+                            }
+                        }
+                    }
+
                     // Selection-scoped contextual controls (horizontally scrollable so pills never overflow)
                     if (selectedIndex in layout.controls.indices && !toolsOpen) {
                         val sel = layout.controls[selectedIndex]
@@ -422,19 +472,19 @@ fun LayoutEditorOverlay(
                         ) {
                             EditorPill("◀", compact = true) {
                                 val nudged = EditorGeometry.applyNudge(sel, -1, 0, surfaceW, surfaceH, gridSnap)
-                                onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
                             }
                             EditorPill("▲", compact = true) {
                                 val nudged = EditorGeometry.applyNudge(sel, 0, -1, surfaceW, surfaceH, gridSnap)
-                                onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
                             }
                             EditorPill("▼", compact = true) {
                                 val nudged = EditorGeometry.applyNudge(sel, 0, 1, surfaceW, surfaceH, gridSnap)
-                                onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
                             }
                             EditorPill("▶", compact = true) {
                                 val nudged = EditorGeometry.applyNudge(sel, 1, 0, surfaceW, surfaceH, gridSnap)
-                                onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = nudged }))
                             }
 
                             when (sel) {
@@ -442,23 +492,27 @@ fun LayoutEditorOverlay(
                                     val nextMode = if (sel.mode == TriggerMode.DIGITAL) TriggerMode.PROGRESSIVE else TriggerMode.DIGITAL
                                     EditorPill(if (sel.mode == TriggerMode.DIGITAL) "Digital" else "Analog", compact = true) {
                                         val updated = sel.copy(mode = nextMode)
-                                        onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                        commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                     }
+                                    EditorPill("Label", compact = true) { showLabelDialog = true }
+                                }
+                                is ControlElement.Button -> {
+                                    EditorPill("Label", compact = true) { showLabelDialog = true }
                                 }
                                 is ControlElement.Stick -> {
                                     EditorPill(if (sel.mode == StickMode.FIXED) "Locked" else "Dynamic", compact = true) {
                                         val updated = EditorGeometry.toggleStickMode(sel, surfaceW, surfaceH)
-                                        onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                        commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                     }
                                     if (sel.mode == StickMode.DYNAMIC) {
                                         EditorPill("R−", compact = true) {
                                             val updated = sel.copy(throwRadius = (sel.throwRadius - 0.015f).coerceAtLeast(0.07f))
-                                            onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                            commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                             throwPreviewNonce++
                                         }
                                         EditorPill("R+", compact = true) {
                                             val updated = sel.copy(throwRadius = (sel.throwRadius + 0.015f).coerceAtMost(0.24f))
-                                            onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                            commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                             throwPreviewNonce++
                                         }
                                         val anchorLabel = if (sel.anchorMode == StickAnchorMode.STATIONARY) "Stationary" else "Follow"
@@ -469,20 +523,31 @@ fun LayoutEditorOverlay(
                                                 StickAnchorMode.STATIONARY
                                             }
                                             val updated = sel.copy(anchorMode = nextAnchor)
-                                            onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                            commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                         }
                                     }
                                     val dzPct = (sel.effectiveDeadzone() * 100f).toInt()
                                     EditorPill("DZ $dzPct%", compact = true) {
                                         val nextDz = EditorGeometry.nextStickDeadzone(sel.effectiveDeadzone())
                                         val updated = sel.copy(deadzone = nextDz)
-                                        onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                        commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                     }
                                 }
                                 is ControlElement.Cluster -> {
+                                    if (EditorGeometry.clusterHasTriggers(sel)) {
+                                        val trigMode = sel.members.firstOrNull { it.kind == ClusterMemberKind.TRIGGER }?.triggerMode
+                                            ?: TriggerMode.DIGITAL
+                                        EditorPill(if (trigMode == TriggerMode.DIGITAL) "Digital" else "Analog", compact = true) {
+                                            val updated = EditorGeometry.toggleClusterTriggerMode(sel)
+                                            commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                        }
+                                    }
+                                    if (sel.members.any { it.kind != ClusterMemberKind.DPAD_ARM }) {
+                                        EditorPill("Label", compact = true) { showLabelDialog = true }
+                                    }
                                     EditorPill("Ungroup", compact = true) {
                                         val exploded = EditorGeometry.ungroupCluster(layout.controls, selectedIndex, surfaceW, surfaceH)
-                                        onLayoutChanged(layout.copy(controls = exploded))
+                                        commitDiscreteEdit(layout.copy(controls = exploded))
                                         selectedIndex = -1
                                     }
                                 }
@@ -491,7 +556,7 @@ fun LayoutEditorOverlay(
 
                             EditorPill("Remove", compact = true) {
                                 val remaining = layout.controls.toMutableList().also { it.removeAt(selectedIndex) }
-                                onLayoutChanged(layout.copy(controls = remaining))
+                                commitDiscreteEdit(layout.copy(controls = remaining))
                                 selectedIndex = -1
                             }
                         }
@@ -572,21 +637,27 @@ fun LayoutEditorOverlay(
                             }
                             EditorPanelPage.ADD_CONTROL -> {
                                 val items = listOf(
-                                    "ls_fixed" to "Left Stick (Fixed)",
+                                    "ls_fixed" to "Left Stick (Locked)",
                                     "ls_dynamic" to "Left Stick (Dynamic Zone)",
-                                    "rs_fixed" to "Right Stick (Fixed)",
+                                    "rs_fixed" to "Right Stick (Locked)",
                                     "rs_dynamic" to "Right Stick (Dynamic Zone)",
                                     "dpad_cross" to "D-Pad (8-Way Cross)",
+                                    "dpad_up" to "D-Pad Up",
+                                    "dpad_down" to "D-Pad Down",
+                                    "dpad_left" to "D-Pad Left",
+                                    "dpad_right" to "D-Pad Right",
                                     "lt_digital" to "Left Trigger (Digital)",
                                     "lt_prog" to "Left Trigger (Progressive)",
                                     "rt_digital" to "Right Trigger (Digital)",
                                     "rt_prog" to "Right Trigger (Progressive)",
+                                    "l2_btn" to "L2 Digital Button",
+                                    "r2_btn" to "R2 Digital Button",
                                     "l1" to "L1 / LB",
                                     "r1" to "R1 / RB",
                                     "south" to "South (A / ✕ / B)",
                                     "east" to "East (B / ○ / A)",
-                                    "north" to "North (Y / △ / X)",
-                                    "west" to "West (X / □ / Y)",
+                                    "north" to "Top (Y / △ / X)",
+                                    "west" to "Left (X / □ / Y)",
                                     "l3" to "L3 Stick Click",
                                     "r3" to "R3 Stick Click",
                                     "back" to "Back / View / Create",
@@ -609,7 +680,7 @@ fun LayoutEditorOverlay(
                                     enabled = true,
                                     onCheckedChange = { dropGroupAsCluster = it }
                                 )
-                                EditorActionRow("Face Buttons Diamond", "South/East/North/West") {
+                                EditorActionRow("Face Buttons Diamond", "A / B / X / Y") {
                                     toolsOpen = false
                                     pendingPlacement = EditorGeometry.createGroupControls("face_diamond", dropGroupAsCluster, surfaceW, surfaceH)
                                 }
@@ -617,15 +688,31 @@ fun LayoutEditorOverlay(
                                     toolsOpen = false
                                     pendingPlacement = EditorGeometry.createGroupControls("center_quad", dropGroupAsCluster, surfaceW, surfaceH)
                                 }
-                                EditorActionRow("4-Button D-Pad", "Separate Up/Down/Left/Right") {
+                                EditorActionRow("4-Button D-Pad", "Up/Down/Left/Right") {
                                     toolsOpen = false
-                                    pendingPlacement = EditorGeometry.createGroupControls("dpad_4btn", false, surfaceW, surfaceH)
+                                    pendingPlacement = EditorGeometry.createGroupControls("dpad_4btn", dropGroupAsCluster, surfaceW, surfaceH)
+                                }
+                                EditorActionRow("Left Shoulders (Stacked)", "LT over LB") {
+                                    toolsOpen = false
+                                    pendingPlacement = EditorGeometry.createGroupControls("shoulder_left_stacked", dropGroupAsCluster, surfaceW, surfaceH)
+                                }
+                                EditorActionRow("Right Shoulders (Stacked)", "RT over RB") {
+                                    toolsOpen = false
+                                    pendingPlacement = EditorGeometry.createGroupControls("shoulder_right_stacked", dropGroupAsCluster, surfaceW, surfaceH)
+                                }
+                                EditorActionRow("Left Shoulders (Side-by-Side)", "LT beside LB") {
+                                    toolsOpen = false
+                                    pendingPlacement = EditorGeometry.createGroupControls("shoulder_left_side", dropGroupAsCluster, surfaceW, surfaceH)
+                                }
+                                EditorActionRow("Right Shoulders (Side-by-Side)", "RB beside RT") {
+                                    toolsOpen = false
+                                    pendingPlacement = EditorGeometry.createGroupControls("shoulder_right_side", dropGroupAsCluster, surfaceW, surfaceH)
                                 }
                             }
                             EditorPanelPage.APPEARANCE -> {
                                 AppearanceEditorPage(
                                     layout = layout,
-                                    onLayoutUpdated = onLayoutChanged
+                                    onLayoutUpdated = { commitDiscreteEdit(it) }
                                 )
                             }
                         }
@@ -652,7 +739,7 @@ fun LayoutEditorOverlay(
                 TextButton(onClick = {
                     val trimmed = draftName.trim()
                     if (trimmed.isNotEmpty()) {
-                        onLayoutChanged(layout.copy(name = trimmed))
+                        commitDiscreteEdit(layout.copy(name = trimmed))
                     }
                     showRenameDialog = false
                 }) { Text("Save") }
@@ -661,6 +748,123 @@ fun LayoutEditorOverlay(
                 TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showLabelDialog && selectedIndex in layout.controls.indices) {
+        val targetEl = layout.controls[selectedIndex]
+        when (targetEl) {
+            is ControlElement.Button -> {
+                var draftLabel by remember(targetEl.id, targetEl.label) { mutableStateOf(targetEl.label) }
+                AlertDialog(
+                    onDismissRequest = { showLabelDialog = false },
+                    title = { Text("Edit Control Label") },
+                    text = {
+                        OutlinedTextField(
+                            value = draftLabel,
+                            onValueChange = { draftLabel = it.take(12) },
+                            singleLine = true,
+                            label = { Text("Label") }
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val cleaned = draftLabel.trim()
+                            if (cleaned.isNotEmpty()) {
+                                val updated = targetEl.copy(label = cleaned)
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                            }
+                            showLabelDialog = false
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showLabelDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+            is ControlElement.Trigger -> {
+                var draftLabel by remember(targetEl.id, targetEl.label) { mutableStateOf(targetEl.label) }
+                AlertDialog(
+                    onDismissRequest = { showLabelDialog = false },
+                    title = { Text("Edit Trigger Label") },
+                    text = {
+                        OutlinedTextField(
+                            value = draftLabel,
+                            onValueChange = { draftLabel = it.take(12) },
+                            singleLine = true,
+                            label = { Text("Label") }
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val cleaned = draftLabel.trim()
+                            if (cleaned.isNotEmpty()) {
+                                val updated = targetEl.copy(label = cleaned)
+                                commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                            }
+                            showLabelDialog = false
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showLabelDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+            is ControlElement.Cluster -> {
+                var draftLabels by remember(targetEl.id, targetEl.members) {
+                    mutableStateOf(targetEl.members.map { it.label })
+                }
+                AlertDialog(
+                    onDismissRequest = { showLabelDialog = false },
+                    title = { Text("Edit Cluster Labels") },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            targetEl.members.forEachIndexed { idx, m ->
+                                if (m.kind != ClusterMemberKind.DPAD_ARM) {
+                                    OutlinedTextField(
+                                        value = draftLabels.getOrElse(idx) { m.label },
+                                        onValueChange = { v ->
+                                            draftLabels = draftLabels.toMutableList().also { it[idx] = v.take(12) }
+                                        },
+                                        singleLine = true,
+                                        label = {
+                                            Text(
+                                                if (m.kind == ClusterMemberKind.TRIGGER) {
+                                                    "Trigger (${m.triggerSide ?: ""})"
+                                                } else {
+                                                    m.button.name
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val updatedMembers = targetEl.members.mapIndexed { idx, m ->
+                                val cleaned = draftLabels.getOrElse(idx) { m.label }.trim()
+                                if (cleaned.isNotEmpty()) m.copy(label = cleaned) else m
+                            }
+                            val updated = targetEl.copy(members = updatedMembers)
+                            commitDiscreteEdit(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                            showLabelDialog = false
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showLabelDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+            else -> {
+                showLabelDialog = false
+            }
+        }
     }
 
     if (showDeleteDialog) {
@@ -859,15 +1063,54 @@ private fun DrawScope.drawControlPreview(
             for (m in el.members) {
                 val mx = b.cx + m.relX * b.width
                 val my = b.cy + m.relY * b.height
-                val mr = m.relRadius * minDim
-                drawCircle(fillCol, radius = mr, center = Offset(mx, my))
-                drawCircle(strokeCol, radius = mr, center = Offset(mx, my), style = Stroke(strokePx * 0.85f))
-                drawIntoCanvas { c ->
-                    glyphDrawer.drawButtonGlyph(
-                        c.nativeCanvas, m.button, m.label, layout.glyphStyle,
-                        mx, my, mr, mr * 1.65f,
-                        labelColor, layout.theme.pressedFillArgb, false
-                    )
+                val mw = m.relWidth?.let { it * b.width } ?: (m.relRadius * 2f * minDim)
+                val mh = m.relHeight?.let { it * b.height } ?: (m.relRadius * 2f * minDim)
+                val mr = minOf(mw, mh) * 0.5f
+
+                when (m.kind) {
+                    ClusterMemberKind.DPAD_ARM -> {
+                        val corner = minOf(mw, mh) * 0.25f
+                        drawRoundRect(fillCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner))
+                        drawRoundRect(strokeCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner), style = Stroke(strokePx * 0.85f))
+                        drawIntoCanvas { c ->
+                            glyphDrawer.drawDpadArrow(c.nativeCanvas, m.dpadArm ?: DpadArm.UP, mx, my, minOf(mw, mh) * 0.22f, labelColor)
+                        }
+                    }
+                    ClusterMemberKind.TRIGGER -> {
+                        val corner = minOf(mw, mh) * 0.35f
+                        drawRoundRect(fillCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner))
+                        if (m.triggerMode == TriggerMode.PROGRESSIVE) {
+                            drawRoundRect(Color(layout.theme.pressedFillArgb).copy(alpha = 0.35f), Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw * 0.55f, mh), CornerRadius(corner, corner))
+                        }
+                        drawRoundRect(strokeCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner), style = Stroke(strokePx * 0.85f))
+                        drawIntoCanvas { c ->
+                            glyphDrawer.drawFittedText(c.nativeCanvas, m.label, mx, my, minOf(mw, mh) * 0.38f, mw * 0.80f, labelColor)
+                        }
+                    }
+                    ClusterMemberKind.BUTTON -> {
+                        if (m.isRectangularMember()) {
+                            val corner = minOf(mw, mh) * 0.35f
+                            drawRoundRect(fillCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner))
+                            drawRoundRect(strokeCol, Offset(mx - mw * 0.5f, my - mh * 0.5f), Size(mw, mh), CornerRadius(corner, corner), style = Stroke(strokePx * 0.85f))
+                            drawIntoCanvas { c ->
+                                glyphDrawer.drawButtonGlyph(
+                                    c.nativeCanvas, m.button, m.label, layout.glyphStyle,
+                                    mx, my, mr, mw * 0.80f,
+                                    labelColor, layout.theme.pressedFillArgb, false
+                                )
+                            }
+                        } else {
+                            drawCircle(fillCol, radius = mr, center = Offset(mx, my))
+                            drawCircle(strokeCol, radius = mr, center = Offset(mx, my), style = Stroke(strokePx * 0.85f))
+                            drawIntoCanvas { c ->
+                                glyphDrawer.drawButtonGlyph(
+                                    c.nativeCanvas, m.button, m.label, layout.glyphStyle,
+                                    mx, my, mr, mr * 1.65f,
+                                    labelColor, layout.theme.pressedFillArgb, false
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -879,6 +1122,7 @@ private fun EditorPill(
     label: String,
     bg: Color = Color(0xCC1E2028),
     compact: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Box(
@@ -886,14 +1130,14 @@ private fun EditorPill(
             .height(if (compact) 30.dp else 32.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(bg)
-            .border(1.dp, Color(0xFF3A3E4A), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .border(1.dp, if (enabled) Color(0xFF3A3E4A) else Color(0xFF262932), RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = if (enabled) Color.White else Color(0xFF6B7280),
             fontSize = if (compact) 11.sp else 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1

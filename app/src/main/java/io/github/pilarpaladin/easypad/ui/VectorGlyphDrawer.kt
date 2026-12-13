@@ -322,18 +322,33 @@ class VectorGlyphDrawer {
     }
 
     companion object {
+        const val WCAG_CONTRAST_LUMINANCE_THRESHOLD = 0.18
+
         /**
-         * Returns high-contrast black or white label color based on WCAG relative luminance.
+         * Pure WCAG 2.1 relative luminance for 8-bit sRGB channels (JVM-testable without android.graphics.Color).
          */
-        fun contrastColorFor(fillArgb: Int): Int {
-            val r = Color.red(fillArgb) / 255.0
-            val g = Color.green(fillArgb) / 255.0
-            val b = Color.blue(fillArgb) / 255.0
+        fun relativeLuminance(r8: Int, g8: Int, b8: Int): Double {
+            val r = r8.coerceIn(0, 255) / 255.0
+            val g = g8.coerceIn(0, 255) / 255.0
+            val b = b8.coerceIn(0, 255) / 255.0
             val rl = if (r <= 0.03928) r / 12.92 else Math.pow((r + 0.055) / 1.055, 2.4)
             val gl = if (g <= 0.03928) g / 12.92 else Math.pow((g + 0.055) / 1.055, 2.4)
             val bl = if (b <= 0.03928) b / 12.92 else Math.pow((b + 0.055) / 1.055, 2.4)
-            val luminance = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
-            return if (luminance > 0.36) Color.rgb(18, 18, 22) else Color.WHITE
+            return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
+        }
+
+        fun shouldUseDarkText(argb: Int): Boolean {
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            return relativeLuminance(r, g, b) > WCAG_CONTRAST_LUMINANCE_THRESHOLD
+        }
+
+        /**
+         * Returns high-contrast dark or white label color using the 0.18 WCAG relative-luminance threshold.
+         */
+        fun contrastColorFor(fillArgb: Int): Int {
+            return if (shouldUseDarkText(fillArgb)) Color.rgb(18, 18, 22) else Color.WHITE
         }
     }
 }

@@ -52,10 +52,17 @@ object ClusterResolver {
             val m = members[i]
             val mx = centerX + m.relX * widthPx
             val my = centerY + m.relY * heightPx
-            val r = m.relRadius * minDim
             val dist = hypot(px - mx, py - my)
+            val contained = if (m.isRectangularMember()) {
+                val hw = (m.relWidth?.let { it * widthPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
+                val hh = (m.relHeight?.let { it * heightPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
+                px in (mx - hw)..(mx + hw) && py in (my - hh)..(my + hh)
+            } else {
+                val r = m.relRadius * minDim
+                dist <= r
+            }
 
-            if (dist <= r && dist < bestContainedDist) {
+            if (contained && dist < bestContainedDist) {
                 bestContainedDist = dist
                 bestContainedIdx = i
             }

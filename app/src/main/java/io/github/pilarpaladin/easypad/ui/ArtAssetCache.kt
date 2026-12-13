@@ -53,9 +53,24 @@ class ArtAssetCache(private val context: Context) {
         fun resolveButtonArt(
             pack: ConsoleArtPack,
             button: GamepadButton,
-            useIconicFaceColors: Boolean
+            useIconicFaceColors: Boolean,
+            label: String? = null
         ): ButtonArtSpec? {
             if (pack == ConsoleArtPack.NONE) return null
+            val hasCustomLabel = label != null && !isDefaultButtonLabel(button, label)
+            if (hasCustomLabel && button in setOf(
+                    GamepadButton.SOUTH,
+                    GamepadButton.EAST,
+                    GamepadButton.NORTH,
+                    GamepadButton.WEST,
+                    GamepadButton.GUIDE,
+                    GamepadButton.START,
+                    GamepadButton.SHARE
+                )
+            ) {
+                val baseCap = if (pack == ConsoleArtPack.WII_U) R.drawable.art_face_cap_gloss else R.drawable.art_face_cap_matte
+                return ButtonArtSpec(baseCap, includesGlyph = false)
+            }
             return when (button) {
                 GamepadButton.GUIDE -> when (pack) {
                     ConsoleArtPack.XBOX -> ButtonArtSpec(R.drawable.art_xbox_guide, includesGlyph = true)
@@ -196,6 +211,17 @@ class ArtAssetCache(private val context: Context) {
                 else -> null
             }
             else -> null
+        }
+
+        private fun isDefaultButtonLabel(button: GamepadButton, label: String): Boolean = when (button) {
+            GamepadButton.SOUTH -> label in setOf("A", "B", "✕", "X")
+            GamepadButton.EAST -> label in setOf("B", "A", "○", "O")
+            GamepadButton.NORTH -> label in setOf("X", "Y", "□")
+            GamepadButton.WEST -> label in setOf("Y", "X", "△")
+            GamepadButton.GUIDE -> label in setOf("Home", "PS", "Steam", "Guide")
+            GamepadButton.START -> label in setOf("Start", "Menu", "Options", "+")
+            GamepadButton.SHARE -> label in setOf("Share", "Cap", "C", "•••")
+            else -> true
         }
     }
 }

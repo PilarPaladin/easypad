@@ -22,6 +22,7 @@ import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.ProgressiveTriggerVisualState
 import io.github.pilarpaladin.easypad.input.ResolvedControl
 import io.github.pilarpaladin.easypad.input.TouchRouter
+import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ConsoleArtPack
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
@@ -515,7 +516,7 @@ private class GamepadView(context: Context) : View(context) {
         val pack = layout.effectiveArtPack()
 
         if (layout.usesConsoleArt()) {
-            val artSpec = ArtAssetCache.resolveButtonArt(pack, el.button, layout.useIconicFaceColors)
+            val artSpec = ArtAssetCache.resolveButtonArt(pack, el.button, layout.useIconicFaceColors, el.label)
             val bmp = artSpec?.let { artCache.getBitmap(it.resId) }
             if (artSpec != null && bmp != null) {
                 val paint = if (pressed) pressedBitmapPaint else bitmapPaint
@@ -679,50 +680,125 @@ private class GamepadView(context: Context) : View(context) {
             val m = el.members[i]
             val mx = rc.cx + m.relX * rc.width
             val my = rc.cy + m.relY * rc.height
-            val mr = m.relRadius * minDim
             val pressed = router.isClusterMemberActive(controlIndex, i)
 
-            if (useArt) {
-                val artSpec = ArtAssetCache.resolveButtonArt(pack, m.button, layout.useIconicFaceColors)
-                val bmp = artSpec?.let { artCache.getBitmap(it.resId) }
-                if (artSpec != null && bmp != null) {
-                    scratchRect.set(mx - mr, my - mr, mx + mr, my + mr)
-                    canvas.drawBitmap(bmp, null, scratchRect, if (pressed) pressedBitmapPaint else bitmapPaint)
-                    if (!artSpec.includesGlyph) {
-                        glyphDrawer.drawButtonGlyph(
-                            canvas, m.button, m.label, layout.glyphStyle,
-                            mx, my, mr, mr * 1.55f,
-                            Color.WHITE, layout.theme.pressedFillArgb, pressed
+            when (m.kind) {
+                ClusterMemberKind.DPAD_ARM -> {
+                    val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
+                    val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
+                    val corner = minOf(mw, mh) * 0.25f
+                    scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
+                    canvas.drawRoundRect(scratchRect, corner, corner, if (pressed) fillPressedPaint else fillRestPaint)
+                    canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
+                    val arm = m.dpadArm ?: DpadArm.UP
+                    glyphDrawer.drawDpadArrow(
+                        canvas, arm, mx, my,
+                        minOf(mw, mh) * 0.22f,
+                        if (pressed) pressedLabelColor else restLabelColor
+                    )
+                }
+                ClusterMemberKind.TRIGGER -> {
+                    val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
+                    val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
+                    val valNorm = if (pressed) router.getControlTriggerValue(controlIndex).coerceAtLeast(if (m.triggerMode == io.github.pilarpaladin.easypad.model.TriggerMode.DIGITAL) 1f else 0f) else 0f
+                    scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
+                    val side = m.triggerSide ?: TriggerSide.LEFT
+                    val trigBmp = if (useArt) artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(pack, side)) else null
+                    if (trigBmp != null) {
+                        canvas.drawBitmap(trigBmp, null, scratchRect, if (valNorm >= 0.99f) pressedBitmapPaint else bitmapPaint)
+                        if (valNorm > 0f && valNorm < 0.99f) {
+                            canvas.save()
+                            canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                            canvas.drawBitmap(trigBmp, null, scratchRect, pressedBitmapPaint)
+                            canvas.restore()
+                        }
+                        glyphDrawer.drawFittedText(canvas, m.label, mx, my, minOf(mw, mh) * 0.36f, mw * 0.78f, Color.WHITE)
+                    } else {
+                        val corner = minOf(mw, mh) * 0.35f
+                        canvas.drawRoundRect(scratchRect, corner, corner, fillRestPaint)
+                        if (valNorm > 0f) {
+                            if (valNorm >= 0.99f) {
+                                canvas.drawRoundRect(scratchRect, corner, corner, fillPressedPaint)
+                            } else {
+                                canvas.save()
+                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                canvas.drawRoundRect(scratchRect, corner, corner, fillPressedPaint)
+                                canvas.restore()
+                            }
+                        }
+                        canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
+                        glyphDrawer.drawFittedText(
+                            canvas, m.label, mx, my,
+                            minOf(mw, mh) * 0.38f, mw * 0.80f,
+                            if (valNorm > 0.5f) pressedLabelColor else restLabelColor
                         )
                     }
-                    continue
+                }
+                ClusterMemberKind.BUTTON -> {
+                    val isRect = m.isRectangularMember()
+                    val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
+                    val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
+                    val mr = minOf(mw, mh) * 0.5f
+
+                    if (useArt) {
+                        val artSpec = ArtAssetCache.resolveButtonArt(pack, m.button, layout.useIconicFaceColors, m.label)
+                        val bmp = artSpec?.let { artCache.getBitmap(it.resId) }
+                        if (artSpec != null && bmp != null) {
+                            if (isRect) {
+                                scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
+                            } else {
+                                scratchRect.set(mx - mr, my - mr, mx + mr, my + mr)
+                            }
+                            canvas.drawBitmap(bmp, null, scratchRect, if (pressed) pressedBitmapPaint else bitmapPaint)
+                            if (!artSpec.includesGlyph) {
+                                glyphDrawer.drawButtonGlyph(
+                                    canvas, m.button, m.label, layout.glyphStyle,
+                                    mx, my, mr, (if (isRect) mw * 0.78f else mr * 1.55f),
+                                    Color.WHITE, layout.theme.pressedFillArgb, pressed
+                                )
+                            }
+                            continue
+                        }
+                    }
+
+                    val iconicAccent = if (layout.useIconicFaceColors) {
+                        ArtAssetCache.iconicFaceAccentArgbOrNull(pack, m.button)
+                    } else {
+                        null
+                    }
+                    val contentColor = when {
+                        pressed -> pressedLabelColor
+                        iconicAccent != null -> iconicAccent
+                        else -> restLabelColor
+                    }
+                    val activeStrokePaint = if (iconicAccent != null && !pressed) {
+                        iconicStrokePaint.color = iconicAccent
+                        iconicStrokePaint
+                    } else {
+                        strokePaint
+                    }
+
+                    if (isRect) {
+                        scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
+                        val corner = minOf(mw, mh) * 0.35f
+                        canvas.drawRoundRect(scratchRect, corner, corner, if (pressed) fillPressedPaint else fillRestPaint)
+                        canvas.drawRoundRect(scratchRect, corner, corner, activeStrokePaint)
+                        glyphDrawer.drawButtonGlyph(
+                            canvas, m.button, m.label, layout.glyphStyle,
+                            mx, my, mr, mw * 0.80f,
+                            contentColor, layout.theme.pressedFillArgb, pressed
+                        )
+                    } else {
+                        canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
+                        canvas.drawCircle(mx, my, mr, activeStrokePaint)
+                        glyphDrawer.drawButtonGlyph(
+                            canvas, m.button, m.label, layout.glyphStyle,
+                            mx, my, mr, mr * 1.65f,
+                            contentColor, layout.theme.pressedFillArgb, pressed
+                        )
+                    }
                 }
             }
-
-            val iconicAccent = if (layout.useIconicFaceColors) {
-                ArtAssetCache.iconicFaceAccentArgbOrNull(pack, m.button)
-            } else {
-                null
-            }
-            val contentColor = when {
-                pressed -> pressedLabelColor
-                iconicAccent != null -> iconicAccent
-                else -> restLabelColor
-            }
-            val activeStrokePaint = if (iconicAccent != null && !pressed) {
-                iconicStrokePaint.color = iconicAccent
-                iconicStrokePaint
-            } else {
-                strokePaint
-            }
-
-            canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
-            canvas.drawCircle(mx, my, mr, activeStrokePaint)
-            glyphDrawer.drawButtonGlyph(
-                canvas, m.button, m.label, layout.glyphStyle,
-                mx, my, mr, mr * 1.65f,
-                contentColor, layout.theme.pressedFillArgb, pressed
-            )
         }
     }
 }

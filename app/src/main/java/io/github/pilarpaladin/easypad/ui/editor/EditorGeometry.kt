@@ -1,6 +1,7 @@
 package io.github.pilarpaladin.easypad.ui.editor
 
 import io.github.pilarpaladin.easypad.model.ClusterMember
+import io.github.pilarpaladin.easypad.model.ClusterMemberKind
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadButton
@@ -65,7 +66,7 @@ object EditorGeometry {
     fun isAspectLockedControl(el: ControlElement): Boolean = when (el) {
         is ControlElement.Stick -> el.mode == StickMode.FIXED
         is ControlElement.Dpad -> true
-        is ControlElement.Cluster -> true
+        is ControlElement.Cluster -> el.members.none { it.isRectangularMember() }
         is ControlElement.Button -> !el.resolvesAsRectangular()
         is ControlElement.DpadButton -> false
         is ControlElement.Trigger -> false
@@ -496,8 +497,8 @@ object EditorGeometry {
     }
 
     /**
-     * Losslessly explodes a Cluster at [clusterIndex] into individual Button controls
-     * at their exact visual screen positions and diameters.
+     * Losslessly explodes a generalized Cluster at [clusterIndex] into individual Button, Trigger,
+     * and DpadButton controls at their exact visual screen positions and dimensions.
      */
     fun ungroupCluster(
         controls: List<ControlElement>,
@@ -514,21 +515,60 @@ object EditorGeometry {
         val exploded = cluster.members.map { m ->
             val mx = b.cx + m.relX * b.width
             val my = b.cy + m.relY * b.height
-            val diameterNorm = ((m.relRadius * 2f) * minDim / unit).coerceAtLeast(MIN_SIZE_NORM)
-            ControlElement.Button(
-                id = "btn_${UUID.randomUUID().toString().take(8)}",
-                cx = (mx / surfaceWidth).coerceIn(0f, 1f),
-                cy = (my / surfaceHeight).coerceIn(0f, 1f),
-                width = diameterNorm,
-                height = diameterNorm,
-                button = m.button,
-                label = m.label
-            )
+            val cxNorm = (mx / surfaceWidth).coerceIn(0f, 1f)
+            val cyNorm = (my / surfaceHeight).coerceIn(0f, 1f)
+            val wNorm = ((m.relWidth?.let { it * b.width } ?: (m.relRadius * 2f * minDim)) / unit).coerceAtLeast(MIN_SIZE_NORM)
+            val hNorm = ((m.relHeight?.let { it * b.height } ?: (m.relRadius * 2f * minDim)) / unit).coerceAtLeast(MIN_SIZE_NORM)
+            val uid = UUID.randomUUID().toString().take(8)
+            when (m.kind) {
+                ClusterMemberKind.TRIGGER -> ControlElement.Trigger(
+                    id = "trg_$uid",
+                    cx = cxNorm,
+                    cy = cyNorm,
+                    width = wNorm,
+                    height = hNorm,
+                    side = m.triggerSide ?: TriggerSide.LEFT,
+                    label = m.label,
+                    mode = m.triggerMode
+                )
+                ClusterMemberKind.DPAD_ARM -> ControlElement.DpadButton(
+                    id = "dp_$uid",
+                    cx = cxNorm,
+                    cy = cyNorm,
+                    width = wNorm,
+                    height = hNorm,
+                    arm = m.dpadArm ?: DpadArm.UP
+                )
+                ClusterMemberKind.BUTTON -> ControlElement.Button(
+                    id = "btn_$uid",
+                    cx = cxNorm,
+                    cy = cyNorm,
+                    width = wNorm,
+                    height = hNorm,
+                    button = m.button,
+                    label = m.label,
+                    isRectangular = if (m.isRectangularMember()) true else null
+                )
+            }
         }
         return controls.toMutableList().apply {
             removeAt(clusterIndex)
             addAll(clusterIndex, exploded)
         }
+    }
+
+    fun clusterHasTriggers(cluster: ControlElement.Cluster): Boolean =
+        cluster.members.any { it.kind == ClusterMemberKind.TRIGGER }
+
+    fun toggleClusterTriggerMode(cluster: ControlElement.Cluster): ControlElement.Cluster {
+        val currentMode = cluster.members.firstOrNull { it.kind == ClusterMemberKind.TRIGGER }?.triggerMode
+            ?: TriggerMode.DIGITAL
+        val nextMode = if (currentMode == TriggerMode.DIGITAL) TriggerMode.PROGRESSIVE else TriggerMode.DIGITAL
+        return cluster.copy(
+            members = cluster.members.map { m ->
+                if (m.kind == ClusterMemberKind.TRIGGER) m.copy(triggerMode = nextMode) else m
+            }
+        )
     }
 
     /**
@@ -545,7 +585,13 @@ object EditorGeometry {
         for (el in layout.controls) {
             when (el) {
                 is ControlElement.Button -> present.add(el.button)
-                is ControlElement.Cluster -> el.members.forEach { present.add(it.button) }
+                is ControlElement.Cluster -> el.members.forEach { m ->
+                    when (m.kind) {
+                        ClusterMemberKind.BUTTON -> present.add(m.button)
+                        ClusterMemberKind.TRIGGER -> if (m.triggerSide == TriggerSide.RIGHT) hasRT = true else hasLT = true
+                        ClusterMemberKind.DPAD_ARM -> hasDpad = true
+                    }
+                }
                 is ControlElement.Stick -> if (el.side == StickSide.LEFT) hasLS = true else hasRS = true
                 is ControlElement.Trigger -> if (el.side == TriggerSide.LEFT) hasLT = true else hasRT = true
                 is ControlElement.Dpad, is ControlElement.DpadButton -> hasDpad = true
@@ -626,12 +672,18 @@ object EditorGeometry {
                 areaHeight = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H
             )
             "dpad_cross" -> ControlElement.Dpad("dpad_$uid", 0.5f, 0.5f, 0.24f, 0.24f)
+            "dpad_up" -> ControlElement.DpadButton("du_$uid", 0.5f, 0.5f, 0.10f, 0.10f, DpadArm.UP)
+            "dpad_down" -> ControlElement.DpadButton("dd_$uid", 0.5f, 0.5f, 0.10f, 0.10f, DpadArm.DOWN)
+            "dpad_left" -> ControlElement.DpadButton("dl_$uid", 0.5f, 0.5f, 0.10f, 0.10f, DpadArm.LEFT)
+            "dpad_right" -> ControlElement.DpadButton("dr_$uid", 0.5f, 0.5f, 0.10f, 0.10f, DpadArm.RIGHT)
             "lt_digital" -> ControlElement.Trigger("lt_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.LEFT, "LT", TriggerMode.DIGITAL)
             "lt_prog" -> ControlElement.Trigger("ltp_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.LEFT, "LT", TriggerMode.PROGRESSIVE)
             "rt_digital" -> ControlElement.Trigger("rt_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.RIGHT, "RT", TriggerMode.DIGITAL)
             "rt_prog" -> ControlElement.Trigger("rtp_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.RIGHT, "RT", TriggerMode.PROGRESSIVE)
-            "l1" -> ControlElement.Button("l1_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.L1, "L1")
-            "r1" -> ControlElement.Button("r1_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.R1, "R1")
+            "l2_btn" -> ControlElement.Button("l2b_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.L2, "L2", isRectangular = true)
+            "r2_btn" -> ControlElement.Button("r2b_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.R2, "R2", isRectangular = true)
+            "l1" -> ControlElement.Button("l1_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.L1, "L1", isRectangular = true)
+            "r1" -> ControlElement.Button("r1_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.R1, "R1", isRectangular = true)
             "south" -> ControlElement.Button("s_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.SOUTH, "A")
             "east" -> ControlElement.Button("e_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.EAST, "B")
             "north" -> ControlElement.Button("n_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.WEST, "Y")
@@ -676,16 +728,61 @@ object EditorGeometry {
                 if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
             }
             "dpad_4btn" -> {
-                val unit = layoutUnit(surfaceWidth, surfaceHeight)
-                val offset = 0.085f * unit
-                val dx = offset / surfaceWidth.coerceAtLeast(1f)
-                val dy = offset / surfaceHeight.coerceAtLeast(1f)
-                listOf(
-                    ControlElement.DpadButton("du_$uid", 0.5f, (0.5f - dy).coerceIn(0.05f, 0.95f), 0.10f, 0.10f, DpadArm.UP),
-                    ControlElement.DpadButton("dd_$uid", 0.5f, (0.5f + dy).coerceIn(0.05f, 0.95f), 0.10f, 0.10f, DpadArm.DOWN),
-                    ControlElement.DpadButton("dl_$uid", (0.5f - dx).coerceIn(0.05f, 0.95f), 0.5f, 0.10f, 0.10f, DpadArm.LEFT),
-                    ControlElement.DpadButton("dr_$uid", (0.5f + dx).coerceIn(0.05f, 0.95f), 0.5f, 0.10f, 0.10f, DpadArm.RIGHT)
+                val cluster = ControlElement.Cluster(
+                    id = "dpad4_$uid",
+                    cx = 0.5f, cy = 0.5f, width = 0.30f, height = 0.30f,
+                    members = listOf(
+                        ClusterMember(label = "Up", relX = 0f, relY = -0.32f, relWidth = 0.33f, relHeight = 0.33f, kind = ClusterMemberKind.DPAD_ARM, dpadArm = DpadArm.UP, isRectangular = true),
+                        ClusterMember(label = "Down", relX = 0f, relY = 0.32f, relWidth = 0.33f, relHeight = 0.33f, kind = ClusterMemberKind.DPAD_ARM, dpadArm = DpadArm.DOWN, isRectangular = true),
+                        ClusterMember(label = "Left", relX = -0.32f, relY = 0f, relWidth = 0.33f, relHeight = 0.33f, kind = ClusterMemberKind.DPAD_ARM, dpadArm = DpadArm.LEFT, isRectangular = true),
+                        ClusterMember(label = "Right", relX = 0.32f, relY = 0f, relWidth = 0.33f, relHeight = 0.33f, kind = ClusterMemberKind.DPAD_ARM, dpadArm = DpadArm.RIGHT, isRectangular = true)
+                    )
                 )
+                if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
+            }
+            "shoulder_left_stacked" -> {
+                val cluster = ControlElement.Cluster(
+                    id = "sh_ls_$uid",
+                    cx = 0.5f, cy = 0.5f, width = 0.20f, height = 0.23f,
+                    members = listOf(
+                        ClusterMember(button = GamepadButton.L2, label = "LT", relX = 0f, relY = -0.26f, relWidth = 0.94f, relHeight = 0.45f, kind = ClusterMemberKind.TRIGGER, triggerSide = TriggerSide.LEFT, triggerMode = TriggerMode.DIGITAL, isRectangular = true),
+                        ClusterMember(button = GamepadButton.L1, label = "LB", relX = 0f, relY = 0.26f, relWidth = 0.94f, relHeight = 0.43f, kind = ClusterMemberKind.BUTTON, isRectangular = true)
+                    )
+                )
+                if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
+            }
+            "shoulder_right_stacked" -> {
+                val cluster = ControlElement.Cluster(
+                    id = "sh_rs_$uid",
+                    cx = 0.5f, cy = 0.5f, width = 0.20f, height = 0.23f,
+                    members = listOf(
+                        ClusterMember(button = GamepadButton.R2, label = "RT", relX = 0f, relY = -0.26f, relWidth = 0.94f, relHeight = 0.45f, kind = ClusterMemberKind.TRIGGER, triggerSide = TriggerSide.RIGHT, triggerMode = TriggerMode.DIGITAL, isRectangular = true),
+                        ClusterMember(button = GamepadButton.R1, label = "RB", relX = 0f, relY = 0.26f, relWidth = 0.94f, relHeight = 0.43f, kind = ClusterMemberKind.BUTTON, isRectangular = true)
+                    )
+                )
+                if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
+            }
+            "shoulder_left_side" -> {
+                val cluster = ControlElement.Cluster(
+                    id = "sh_lh_$uid",
+                    cx = 0.5f, cy = 0.5f, width = 0.39f, height = 0.12f,
+                    members = listOf(
+                        ClusterMember(button = GamepadButton.L2, label = "LT", relX = -0.255f, relY = 0f, relWidth = 0.47f, relHeight = 0.88f, kind = ClusterMemberKind.TRIGGER, triggerSide = TriggerSide.LEFT, triggerMode = TriggerMode.DIGITAL, isRectangular = true),
+                        ClusterMember(button = GamepadButton.L1, label = "LB", relX = 0.255f, relY = 0f, relWidth = 0.47f, relHeight = 0.84f, kind = ClusterMemberKind.BUTTON, isRectangular = true)
+                    )
+                )
+                if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
+            }
+            "shoulder_right_side" -> {
+                val cluster = ControlElement.Cluster(
+                    id = "sh_rh_$uid",
+                    cx = 0.5f, cy = 0.5f, width = 0.39f, height = 0.12f,
+                    members = listOf(
+                        ClusterMember(button = GamepadButton.R1, label = "RB", relX = -0.255f, relY = 0f, relWidth = 0.47f, relHeight = 0.84f, kind = ClusterMemberKind.BUTTON, isRectangular = true),
+                        ClusterMember(button = GamepadButton.R2, label = "RT", relX = 0.255f, relY = 0f, relWidth = 0.47f, relHeight = 0.88f, kind = ClusterMemberKind.TRIGGER, triggerSide = TriggerSide.RIGHT, triggerMode = TriggerMode.DIGITAL, isRectangular = true)
+                    )
+                )
+                if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)
             }
             else -> emptyList()
         }
