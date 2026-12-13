@@ -4,20 +4,45 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Wireless Bluetooth signal arcs (upper-right) -->
     <path
+        android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
         android:strokeWidth="2.4"
         android:strokeLineCap="round"
-        android:fillColor="#00000000"
-        android:pathData="M45,30 Q54,23 63,30" />
+        android:pathData="M57.74,29.51 A10.5,10.5 0 0,1 64.49,36.26" />
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round"
         android:fillColor="#00000000"
-        android:pathData="M40,25 Q54,15 68,25" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:pathData="M59.60,23.81 A16.5,16.5 0 0,1 70.19,34.40" />
+
+    <!-- Tilted (-12 deg) smartphone outline with clean negative-space gap around pill badge -->
+    <group
+        android:pivotX="44"
+        android:pivotY="50"
+        android:rotation="-12">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M33.79,69.24 A4.2,4.2 0 0,1 32,65.8 L32,34.2 A4.2,4.2 0 0,1 36.2,30 L51.8,30 A4.2,4.2 0 0,1 56,34.2 L56,54.1" />
+        <!-- Top speaker pill inside smartphone -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="1.6"
+            android:strokeLineCap="round"
+            android:pathData="M41.2,34.0 L46.8,34.0" />
+    </group>
+
+    <!-- Solid pill-shaped gamepad badge with negative-space D-pad cross and 4-dot diamond cutouts -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M34,39 L74,39 C81,39 86,44 87,51 L90,69 C91,75 86,80 81,78 L73,74 C70,72 67,69 65,67 L43,67 C41,69 38,72 35,74 L27,78 C22,80 17,75 18,69 L21,51 C22,44 27,39 34,39 Z M33,47 h4 v5 h5 v4 h-5 v5 h-4 v-5 h-5 v-4 h5 z M73,46.5 A2.6,2.6 0 1,0 73.01,46.5 Z M73,57.5 A2.6,2.6 0 1,0 73.01,57.5 Z M67.5,52 A2.6,2.6 0 1,0 67.51,52 Z M78.5,52 A2.6,2.6 0 1,0 78.51,52 Z M45,57 A4.2,4.2 0 1,0 45.01,57 Z M63,57 A4.2,4.2 0 1,0 63.01,57 Z" />
+        android:pathData="M50,54 L70,54 A11,11 0 0,1 70,76 L50,76 A11,11 0 0,1 50,54 Z M48.3,59.7 L51.7,59.7 L51.7,63.3 L55.3,63.3 L55.3,66.7 L51.7,66.7 L51.7,70.3 L48.3,70.3 L48.3,66.7 L44.7,66.7 L44.7,63.3 L48.3,63.3 Z M70,58.3 A2.2,2.2 0 1,0 70.01,58.3 Z M74.5,62.8 A2.2,2.2 0 1,0 74.51,62.8 Z M70,67.3 A2.2,2.2 0 1,0 70.01,67.3 Z M65.5,62.8 A2.2,2.2 0 1,0 65.51,62.8 Z" />
 </vector>
