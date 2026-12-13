@@ -28,7 +28,9 @@ import io.github.pilarpaladin.easypad.ui.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 @SuppressLint("MissingPermission")
 class BluetoothHidService : Service(), GamepadTransport {
@@ -42,13 +44,30 @@ class BluetoothHidService : Service(), GamepadTransport {
     override val connectionState: StateFlow<TransportConnectionState> = _connectionState.asStateFlow()
 
     val telemetry = LatencyTelemetry()
-    private val callbackExecutor = Executors.newSingleThreadExecutor()
+    private val callbackExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "EasyPad-HidCallback").apply { isDaemon = true }
+    }
+    private val safeCallbackExecutor = Executor { command ->
+        if (!callbackExecutorService.isShutdown) {
+            try {
+                callbackExecutorService.execute(command)
+            } catch (_: RejectedExecutionException) {
+                // Gracefully drop late post-teardown Binder callbacks
+            }
+        }
+    }
 
     private var bluetoothManager: BluetoothManager? = null
     private var bluetoothAdapter: BluetoothAdapter? = null
 
     @Volatile
     private var hidDevice: BluetoothHidDevice? = null
+
+    @Volatile
+    private var proxyRequested = false
+
+    @Volatile
+    private var isDestroyed = false
 
     @Volatile
     private var connectedHost: BluetoothDevice? = null
@@ -96,6 +115,14 @@ class BluetoothHidService : Service(), GamepadTransport {
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
             if (profile == BluetoothProfile.HID_DEVICE && proxy is BluetoothHidDevice) {
+                proxyRequested = false
+                if (isDestroyed || bluetoothAdapter?.isEnabled != true) {
+                    try {
+                        bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxy)
+                    } catch (_: Throwable) {
+                    }
+                    return
+                }
                 hidDevice = proxy
                 registerHidApp()
             }
@@ -105,8 +132,14 @@ class BluetoothHidService : Service(), GamepadTransport {
             if (profile == BluetoothProfile.HID_DEVICE) {
                 sendThread.stop()
                 hidDevice = null
+                proxyRequested = false
                 isAppRegistered = false
                 connectedHost = null
+                currentState = GamepadState.NEUTRAL
+                _connectionState.value = HidConnectionStateMachine.onProfileServiceDisconnected(
+                    currentState = _connectionState.value,
+                    isBluetoothEnabled = bluetoothAdapter?.isEnabled == true
+                )
             }
         }
     }
@@ -115,13 +148,17 @@ class BluetoothHidService : Service(), GamepadTransport {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             isAppRegistered = registered
             if (registered) {
-                if (connectedHost == null) {
+                if (connectedHost == null && _connectionState.value !is TransportConnectionState.Connecting) {
                     _connectionState.value = TransportConnectionState.ReadyToPair
                 }
             } else {
                 sendThread.stop()
                 connectedHost = null
-                _connectionState.value = TransportConnectionState.NotAdvertising
+                currentState = GamepadState.NEUTRAL
+                _connectionState.value = HidConnectionStateMachine.resolveIdleState(
+                    isBluetoothEnabled = bluetoothAdapter?.isEnabled == true,
+                    isAppRegistered = false
+                )
             }
         }
 
@@ -142,17 +179,22 @@ class BluetoothHidService : Service(), GamepadTransport {
                     sendThread.sendBaselineNeutral()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    if (connectedHost == device) {
+                    val transition = HidConnectionStateMachine.onHostDisconnected(
+                        currentState = _connectionState.value,
+                        connectedHostAddress = connectedHost?.address,
+                        disconnectedHostAddress = device?.address,
+                        isBluetoothEnabled = bluetoothAdapter?.isEnabled == true,
+                        isAppRegistered = isAppRegistered
+                    )
+                    if (transition.shouldHandle) {
                         connectedHost = null
                         currentState = GamepadState.NEUTRAL
-                        sendThread.stop()
-                        logTelemetrySummary("disconnect")
-                        telemetry.reset()
-                        _connectionState.value = if (isAppRegistered) {
-                            TransportConnectionState.ReadyToPair
-                        } else {
-                            TransportConnectionState.NotAdvertising
+                        if (transition.wasConnectedSession) {
+                            sendThread.stop()
+                            logTelemetrySummary("disconnect")
+                            telemetry.reset()
                         }
+                        _connectionState.value = transition.nextState
                     }
                 }
             }
@@ -160,14 +202,15 @@ class BluetoothHidService : Service(), GamepadTransport {
 
         override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
             val dev = hidDevice ?: return
+            val host = device ?: return
             if (!hasBluetoothPermission()) return
             try {
                 if (type == BluetoothHidDevice.REPORT_TYPE_INPUT) {
                     val report = ByteArray(HidDescriptor.REPORT_SIZE_BYTES)
                     HidDescriptor.encode(currentState, report)
-                    dev.replyReport(device, type, HidDescriptor.REPORT_ID.toByte(), report)
+                    dev.replyReport(host, type, HidDescriptor.REPORT_ID.toByte(), report)
                 } else {
-                    dev.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                    dev.reportError(host, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
                 }
             } catch (e: SecurityException) {
                 Log.w(TAG, "Permission revoked during onGetReport", e)
@@ -176,9 +219,10 @@ class BluetoothHidService : Service(), GamepadTransport {
 
         override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
             val dev = hidDevice ?: return
+            val host = device ?: return
             if (!hasBluetoothPermission()) return
             try {
-                dev.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                dev.reportError(host, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
             } catch (e: SecurityException) {
                 Log.w(TAG, "Permission revoked during onSetReport", e)
             }
@@ -191,11 +235,10 @@ class BluetoothHidService : Service(), GamepadTransport {
                 sendThread.stop()
                 logTelemetrySummary("virtual_cable_unplug")
                 telemetry.reset()
-                _connectionState.value = if (isAppRegistered) {
-                    TransportConnectionState.ReadyToPair
-                } else {
-                    TransportConnectionState.NotAdvertising
-                }
+                _connectionState.value = HidConnectionStateMachine.resolveIdleState(
+                    isBluetoothEnabled = bluetoothAdapter?.isEnabled == true,
+                    isAppRegistered = isAppRegistered
+                )
             }
         }
     }
@@ -255,9 +298,13 @@ class BluetoothHidService : Service(), GamepadTransport {
         promoteToForegroundIfPermitted()
         val existingProxy = hidDevice
         if (existingProxy == null) {
-            val ok = adapter.getProfileProxy(this, profileListener, BluetoothProfile.HID_DEVICE)
-            if (!ok) {
-                _connectionState.value = TransportConnectionState.UnsupportedDevice
+            if (!proxyRequested) {
+                proxyRequested = true
+                val ok = adapter.getProfileProxy(this, profileListener, BluetoothProfile.HID_DEVICE)
+                if (!ok) {
+                    proxyRequested = false
+                    _connectionState.value = TransportConnectionState.UnsupportedDevice
+                }
             }
         } else if (!isAppRegistered) {
             registerHidApp()
@@ -268,6 +315,7 @@ class BluetoothHidService : Service(), GamepadTransport {
         sendThread.stop()
         currentState = GamepadState.NEUTRAL
         connectedHost = null
+        proxyRequested = false
         isAppRegistered = false
         hidDevice?.let {
             try {
@@ -290,7 +338,7 @@ class BluetoothHidService : Service(), GamepadTransport {
             HidDescriptor.DESCRIPTOR
         )
         val registered = try {
-            dev.registerApp(sdp, null, null, callbackExecutor, hidCallback)
+            dev.registerApp(sdp, null, null, safeCallbackExecutor, hidCallback)
         } catch (e: SecurityException) {
             Log.w(TAG, "Permission revoked during registerApp", e)
             false
@@ -312,12 +360,15 @@ class BluetoothHidService : Service(), GamepadTransport {
     fun disconnectHost() {
         if (!hasBluetoothPermission()) return
         val host = connectedHost ?: return
-        sendThread.stop()
-        sendDirectNeutral(host)
-        try {
-            hidDevice?.disconnect(host)
+        flushNeutral()
+        val disconnected = try {
+            hidDevice?.disconnect(host) == true
         } catch (e: SecurityException) {
             Log.w(TAG, "Permission revoked during disconnectHost", e)
+            false
+        }
+        if (disconnected) {
+            sendThread.stop()
         }
     }
 
@@ -392,6 +443,9 @@ class BluetoothHidService : Service(), GamepadTransport {
             isForeground = true
         } catch (e: SecurityException) {
             Log.w(TAG, "Unable to promote to foreground service", e)
+        } catch (e: IllegalStateException) {
+            // Covers Android 12+ ForegroundServiceStartNotAllowedException when BT toggles ON in background
+            Log.w(TAG, "Unable to promote to foreground service from background", e)
         }
     }
 
@@ -407,17 +461,19 @@ class BluetoothHidService : Service(), GamepadTransport {
 
     override fun onDestroy() {
         super.onDestroy()
+        isDestroyed = true
         teardown()
         try {
             unregisterReceiver(adapterReceiver)
         } catch (_: IllegalArgumentException) {
         }
-        callbackExecutor.shutdownNow()
+        callbackExecutorService.shutdown()
     }
 
     private fun teardown() {
         sendThread.stop()
         currentState = GamepadState.NEUTRAL
+        proxyRequested = false
         val host = connectedHost
         if (host != null) {
             sendDirectNeutral(host)

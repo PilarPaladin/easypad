@@ -50,6 +50,13 @@ class HidSendThread(
         lock.withLock {
             if (isRunning) return
             isRunning = true
+            // Wipe any stale pre-connection state submitted while disconnected so nothing
+            // can race ahead of sendBaselineNeutral() on reconnect.
+            desiredState = GamepadState.NEUTRAL
+            hasPending = false
+            pendingUrgent = false
+            forceSend = false
+            pendingEnqueueNs = 0L
             hasLastSent = false
             lastSendNs = 0L
             lastSummaryNs = nowNs()
@@ -64,6 +71,11 @@ class HidSendThread(
         val t: Thread?
         lock.withLock {
             isRunning = false
+            desiredState = GamepadState.NEUTRAL
+            hasPending = false
+            pendingUrgent = false
+            forceSend = false
+            pendingEnqueueNs = 0L
             condition.signalAll()
             t = thread
             thread = null

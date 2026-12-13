@@ -2,7 +2,9 @@ package io.github.pilarpaladin.easypad.transport
 
 import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GamepadState
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -130,5 +132,144 @@ class HidSendThreadTest {
         } finally {
             sender.stop()
         }
+    }
+
+    @Test
+    fun staleSubmitsBeforeStartAndAcrossReconnectAreWipedBeforeBaselineNeutral() {
+        val sent = CopyOnWriteArrayList<ByteArray>()
+        var nextLatch = CountDownLatch(1)
+        val expectedNeutral = ByteArray(HidDescriptor.REPORT_SIZE_BYTES).also {
+            HidDescriptor.encode(GamepadState.NEUTRAL, it)
+        }
+
+        val sender = HidSendThread(
+            sendReportFn = { bytes ->
+                sent.add(bytes.copyOf())
+                nextLatch.countDown()
+                true
+            },
+            uptimeMs = { 100L },
+            setThreadPriority = false
+        )
+
+        // Submit non-neutral inputs while disconnected BEFORE first start()
+        val stalePress = GamepadState(leftStickX = 0.9f, rightTrigger = 1f)
+            .withButton(GamepadButton.SOUTH, true)
+        sender.submit(stalePress, isUrgentDigitalEdge = true)
+
+        sender.start()
+        try {
+            // Brief window before sendBaselineNeutral() to expose any stale-state race
+            Thread.sleep(20)
+            assertEquals("Stale pre-connect state must never transmit on start()", 0, sent.size)
+
+            sender.sendBaselineNeutral()
+            assertTrue("Expected initial baseline neutral report", nextLatch.await(2, TimeUnit.SECONDS))
+            assertEquals(1, sent.size)
+            assertArrayEquals("First report must be exact neutral baseline", expectedNeutral, sent[0])
+
+            // Send an active press during session 1, then disconnect (stop)
+            nextLatch = CountDownLatch(1)
+            sender.submit(stalePress, isUrgentDigitalEdge = true)
+            assertTrue("Expected session 1 press report", nextLatch.await(2, TimeUnit.SECONDS))
+            assertEquals(2, sent.size)
+        } finally {
+            sender.stop()
+        }
+
+        // Submit more stale touches while disconnected between session 1 and session 2
+        sender.submit(
+            GamepadState(rightStickY = -1f).withButton(GamepadButton.R1, true),
+            isUrgentDigitalEdge = true
+        )
+
+        // Reconnect (session 2): start() must wipe stale state so baseline neutral transmits first
+        nextLatch = CountDownLatch(1)
+        sender.start()
+        try {
+            Thread.sleep(20)
+            assertEquals("Stale disconnected state must never leak on reconnect", 2, sent.size)
+
+            sender.sendBaselineNeutral()
+            assertTrue("Expected session 2 baseline neutral", nextLatch.await(2, TimeUnit.SECONDS))
+            assertEquals(3, sent.size)
+            assertArrayEquals("Reconnect baseline must be exact neutral", expectedNeutral, sent[2])
+        } finally {
+            sender.stop()
+        }
+    }
+
+    @Test
+    fun connectionStateMachineRecoversFromFailedConnectAndProfileServiceLoss() {
+        // 1. Failed connect attempt (Connecting, connectedHost == null) -> ReadyToPair
+        val failedConnect = HidConnectionStateMachine.onHostDisconnected(
+            currentState = TransportConnectionState.Connecting("Gaming PC"),
+            connectedHostAddress = null,
+            disconnectedHostAddress = "AA:BB:CC:DD:EE:FF",
+            isBluetoothEnabled = true,
+            isAppRegistered = true
+        )
+        assertTrue(failedConnect.shouldHandle)
+        assertFalse(failedConnect.wasConnectedSession)
+        assertEquals(TransportConnectionState.ReadyToPair, failedConnect.nextState)
+
+        // 2. Failed connect when unregistered -> NotAdvertising; when BT off -> BluetoothOff
+        val failedUnregistered = HidConnectionStateMachine.onHostDisconnected(
+            currentState = TransportConnectionState.Connecting("Gaming PC"),
+            connectedHostAddress = null,
+            disconnectedHostAddress = null,
+            isBluetoothEnabled = true,
+            isAppRegistered = false
+        )
+        assertTrue(failedUnregistered.shouldHandle)
+        assertEquals(TransportConnectionState.NotAdvertising, failedUnregistered.nextState)
+
+        val failedBtOff = HidConnectionStateMachine.onHostDisconnected(
+            currentState = TransportConnectionState.Connecting("Gaming PC"),
+            connectedHostAddress = null,
+            disconnectedHostAddress = "AA:BB:CC:DD:EE:FF",
+            isBluetoothEnabled = false,
+            isAppRegistered = true
+        )
+        assertTrue(failedBtOff.shouldHandle)
+        assertEquals(TransportConnectionState.BluetoothOff, failedBtOff.nextState)
+
+        // 3. Unrelated host disconnect does not drop an active session
+        val activeConnected = TransportConnectionState.Connected("Host A", "11:22:33:44:55:66")
+        val unrelated = HidConnectionStateMachine.onHostDisconnected(
+            currentState = activeConnected,
+            connectedHostAddress = "11:22:33:44:55:66",
+            disconnectedHostAddress = "99:88:77:66:55:44",
+            isBluetoothEnabled = true,
+            isAppRegistered = true
+        )
+        assertFalse(unrelated.shouldHandle)
+        assertEquals(activeConnected, unrelated.nextState)
+
+        // 4. Matching connected host disconnect handles session teardown -> ReadyToPair
+        val matchingDisconnect = HidConnectionStateMachine.onHostDisconnected(
+            currentState = activeConnected,
+            connectedHostAddress = "11:22:33:44:55:66",
+            disconnectedHostAddress = "11:22:33:44:55:66",
+            isBluetoothEnabled = true,
+            isAppRegistered = true
+        )
+        assertTrue(matchingDisconnect.shouldHandle)
+        assertTrue(matchingDisconnect.wasConnectedSession)
+        assertEquals(TransportConnectionState.ReadyToPair, matchingDisconnect.nextState)
+
+        // 5. Profile proxy loss transitions Connected / ReadyToPair to NotAdvertising (or BluetoothOff if BT is off)
+        assertEquals(
+            TransportConnectionState.NotAdvertising,
+            HidConnectionStateMachine.onProfileServiceDisconnected(activeConnected, isBluetoothEnabled = true)
+        )
+        assertEquals(
+            TransportConnectionState.NotAdvertising,
+            HidConnectionStateMachine.onProfileServiceDisconnected(TransportConnectionState.ReadyToPair, isBluetoothEnabled = true)
+        )
+        assertEquals(
+            TransportConnectionState.BluetoothOff,
+            HidConnectionStateMachine.onProfileServiceDisconnected(activeConnected, isBluetoothEnabled = false)
+        )
     }
 }
