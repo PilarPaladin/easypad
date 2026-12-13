@@ -254,9 +254,11 @@ private class GamepadView(context: Context) : View(context) {
         }
 
         if (changed) {
-            effectiveState = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
-            // Transport-before-UI ordering
-            transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
+            if (router.lastHidStateChanged || action == MotionEvent.ACTION_CANCEL) {
+                effectiveState = GyroAimMapper.blendIntoState(touchState, gyroDelta, gyroConfig)
+                // Transport-before-UI ordering
+                transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
+            }
             if (router.lastTriggeredDigitalHaptic) {
                 haptics?.playDigitalPress()
             } else if (router.lastTriggeredAnalogHaptic) {
@@ -294,12 +296,12 @@ private class GamepadView(context: Context) : View(context) {
         for (i in resolvedControls.indices) {
             val rc = resolvedControls[i]
             when (val el = rc.element) {
-                is ControlElement.Stick -> if (el.mode == StickMode.FIXED) drawFixedStick(canvas, rc, el)
-                is ControlElement.Dpad -> drawDpad(canvas, rc)
-                is ControlElement.DpadButton -> drawDpadButton(canvas, rc, el)
-                is ControlElement.Button -> drawButton(canvas, rc, el, layout)
-                is ControlElement.Trigger -> drawTrigger(canvas, rc, el)
-                is ControlElement.Cluster -> drawCluster(canvas, rc, el, layout)
+                is ControlElement.Stick -> if (el.mode == StickMode.FIXED) drawFixedStick(canvas, i, rc, el)
+                is ControlElement.Dpad -> drawDpad(canvas, i, rc)
+                is ControlElement.DpadButton -> drawDpadButton(canvas, i, rc, el)
+                is ControlElement.Button -> drawButton(canvas, i, rc, el, layout)
+                is ControlElement.Trigger -> drawTrigger(canvas, i, rc)
+                is ControlElement.Cluster -> drawCluster(canvas, i, rc, el, layout)
             }
         }
 
@@ -341,29 +343,33 @@ private class GamepadView(context: Context) : View(context) {
         canvas.drawCircle(state.capX, state.capY, r * 0.28f, strokePaint)
     }
 
-    private fun drawFixedStick(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Stick) {
+    private fun drawFixedStick(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.Stick) {
         val r = minOf(rc.width, rc.height) * 0.5f
         canvas.drawCircle(rc.cx, rc.cy, r, fillRestPaint)
         canvas.drawCircle(rc.cx, rc.cy, r, strokePaint)
-        val ax = if (el.side == StickSide.LEFT) effectiveState.leftStickX else effectiveState.rightStickX
-        val ay = if (el.side == StickSide.LEFT) effectiveState.leftStickY else effectiveState.rightStickY
+        var ax = router.getControlStickX(controlIndex)
+        var ay = router.getControlStickY(controlIndex)
+        if (gyroConfig.enabled && gyroConfig.targetStick == el.side) {
+            ax = (ax + gyroDelta.x).coerceIn(-1f, 1f)
+            ay = (ay + gyroDelta.y).coerceIn(-1f, 1f)
+        }
         val capX = rc.cx + ax * r * 0.65f
         val capY = rc.cy + ay * r * 0.65f
-        val moved = ax != 0f || ay != 0f
-        if (moved) {
+        val active = router.isControlActive(controlIndex) || ax != 0f || ay != 0f
+        if (ax != 0f || ay != 0f) {
             canvas.drawLine(rc.cx, rc.cy, capX, capY, shaftPaint)
         }
-        val capPaint = if (moved) fillPressedPaint else fillRestPaint
+        val capPaint = if (active) fillPressedPaint else fillRestPaint
         canvas.drawCircle(capX, capY, r * 0.44f, capPaint)
         canvas.drawCircle(capX, capY, r * 0.44f, strokePaint)
         // Concentric inner cap ring for tactile thumbstick depth
         canvas.drawCircle(capX, capY, r * 0.26f, strokePaint)
     }
 
-    private fun drawDpad(canvas: Canvas, rc: ResolvedControl) {
+    private fun drawDpad(canvas: Canvas, controlIndex: Int, rc: ResolvedControl) {
         val r = minOf(rc.width, rc.height) * 0.5f
         val arm = r * 0.36f
-        val hat = effectiveState.hatDirection
+        val hat = router.getControlDpadHat(controlIndex)
 
         canvas.drawRoundRect(rc.cx - r, rc.cy - arm, rc.cx + r, rc.cy + arm, 12f, 12f, fillRestPaint)
         canvas.drawRoundRect(rc.cx - arm, rc.cy - r, rc.cx + arm, rc.cy + r, 12f, 12f, fillRestPaint)
@@ -389,14 +395,8 @@ private class GamepadView(context: Context) : View(context) {
         glyphDrawer.drawDpadArrow(canvas, DpadArm.RIGHT, rc.cx + arrowOffset, rc.cy, arrowSize, if (eastActive) pressedLabelColor else restLabelColor)
     }
 
-    private fun drawDpadButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.DpadButton) {
-        val hat = effectiveState.hatDirection
-        val active = when (el.arm) {
-            DpadArm.UP -> hat == HatDirection.NORTH || hat == HatDirection.NORTH_EAST || hat == HatDirection.NORTH_WEST
-            DpadArm.DOWN -> hat == HatDirection.SOUTH || hat == HatDirection.SOUTH_EAST || hat == HatDirection.SOUTH_WEST
-            DpadArm.LEFT -> hat == HatDirection.WEST || hat == HatDirection.NORTH_WEST || hat == HatDirection.SOUTH_WEST
-            DpadArm.RIGHT -> hat == HatDirection.EAST || hat == HatDirection.NORTH_EAST || hat == HatDirection.SOUTH_EAST
-        }
+    private fun drawDpadButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.DpadButton) {
+        val active = router.isControlActive(controlIndex)
         val fill = if (active) fillPressedPaint else fillRestPaint
         val radius = minOf(rc.width, rc.height) * 0.25f
         scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
@@ -409,8 +409,8 @@ private class GamepadView(context: Context) : View(context) {
         )
     }
 
-    private fun drawButton(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Button, layout: GamepadLayout) {
-        val pressed = effectiveState.isPressed(el.button)
+    private fun drawButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.Button, layout: GamepadLayout) {
+        val pressed = router.isControlActive(controlIndex)
         val fill = if (pressed) fillPressedPaint else fillRestPaint
         val contentColor = if (pressed) pressedLabelColor else restLabelColor
         val minDim = minOf(rc.width, rc.height)
@@ -436,8 +436,9 @@ private class GamepadView(context: Context) : View(context) {
         }
     }
 
-    private fun drawTrigger(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Trigger) {
-        val valNorm = if (el.side == TriggerSide.LEFT) effectiveState.leftTrigger else effectiveState.rightTrigger
+    private fun drawTrigger(canvas: Canvas, controlIndex: Int, rc: ResolvedControl) {
+        val el = rc.element as ControlElement.Trigger
+        val valNorm = router.getControlTriggerValue(controlIndex)
         val pressed = valNorm > 0f
         scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
         canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, fillRestPaint)
@@ -495,14 +496,14 @@ private class GamepadView(context: Context) : View(context) {
         )
     }
 
-    private fun drawCluster(canvas: Canvas, rc: ResolvedControl, el: ControlElement.Cluster, layout: GamepadLayout) {
+    private fun drawCluster(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.Cluster, layout: GamepadLayout) {
         val minDim = minOf(rc.width, rc.height)
         for (i in el.members.indices) {
             val m = el.members[i]
             val mx = rc.cx + m.relX * rc.width
             val my = rc.cy + m.relY * rc.height
             val mr = m.relRadius * minDim
-            val pressed = effectiveState.isPressed(m.button)
+            val pressed = router.isClusterMemberActive(controlIndex, i)
             canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
             canvas.drawCircle(mx, my, mr, strokePaint)
             glyphDrawer.drawButtonGlyph(

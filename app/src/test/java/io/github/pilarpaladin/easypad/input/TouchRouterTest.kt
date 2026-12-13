@@ -111,4 +111,47 @@ class TouchRouterTest {
         assertTrue(router.currentState.isPressed(GamepadButton.EAST))
         assertTrue(router.currentState.isPressed(GamepadButton.WEST))
     }
+
+    @Test
+    fun duplicateButtonsAndSticksTrackActiveStatePerControlInstance() {
+        val router = TouchRouter()
+        val a1 = ResolvedControl(
+            ControlElement.Button("a1", 0.2f, 0.5f, 0.12f, 0.12f, GamepadButton.SOUTH, "A"),
+            cx = 200f, cy = 400f, width = 80f, height = 80f
+        )
+        val a2 = ResolvedControl(
+            ControlElement.Button("a2", 0.8f, 0.5f, 0.12f, 0.12f, GamepadButton.SOUTH, "A"),
+            cx = 800f, cy = 400f, width = 80f, height = 80f
+        )
+        val ls1 = ResolvedControl(
+            ControlElement.Stick("ls1", 0.3f, 0.7f, 0.2f, 0.2f, StickSide.LEFT),
+            cx = 300f, cy = 700f, width = 100f, height = 100f
+        )
+        val ls2 = ResolvedControl(
+            ControlElement.Stick("ls2", 0.6f, 0.7f, 0.2f, 0.2f, StickSide.LEFT),
+            cx = 600f, cy = 700f, width = 100f, height = 100f
+        )
+        router.setControls(listOf(a1, a2, ls1, ls2), 1920f, 1080f)
+
+        // Pressing a1 lights ONLY index 0, not duplicate index 1
+        assertTrue(router.onPointerDown(0, 200f, 400f))
+        assertTrue(router.isControlActive(0))
+        assertFalse(router.isControlActive(1))
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+
+        // Pressing duplicate a2 while a1 is held still signals visual change so a2 highlights independently
+        assertTrue(router.onPointerDown(1, 800f, 400f))
+        assertTrue(router.isControlActive(0))
+        assertTrue(router.isControlActive(1))
+        assertTrue(router.lastVisualStateChanged)
+        assertFalse(router.lastHidStateChanged)
+
+        // Dragging ls1 deflects ONLY index 2, not duplicate ls2 (index 3)
+        router.onPointerDown(2, 300f, 700f)
+        router.onPointerMove(2, 350f, 700f)
+        assertTrue(router.getControlStickX(2) > 0.9f)
+        assertEquals(0f, router.getControlStickX(3), 0.001f)
+        assertTrue(router.isControlActive(2))
+        assertFalse(router.isControlActive(3))
+    }
 }

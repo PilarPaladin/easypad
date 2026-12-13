@@ -68,6 +68,8 @@ fun ChromeOverlay(
     connectionState: TransportConnectionState,
     activeLayout: GamepadLayout,
     userLayouts: List<GamepadLayout> = emptyList(),
+    corruptFileNotice: String? = null,
+    onDismissCorruptNotice: (() -> Unit)? = null,
     gyroConfig: GyroConfig,
     isGyroAvailable: Boolean,
     hapticsConfig: HapticsConfig,
@@ -230,6 +232,8 @@ fun ChromeOverlay(
                                     MenuPage.LAYOUT -> LayoutMenuPage(
                                         activeLayout = activeLayout,
                                         userLayouts = userLayouts,
+                                        corruptFileNotice = corruptFileNotice,
+                                        onDismissCorruptNotice = onDismissCorruptNotice,
                                         onSelectLayout = {
                                             onSelectLayout(it)
                                             activePanel = ActivePanel.NONE
@@ -408,6 +412,8 @@ private fun MenuNavRow(
 private fun LayoutMenuPage(
     activeLayout: GamepadLayout,
     userLayouts: List<GamepadLayout>,
+    corruptFileNotice: String?,
+    onDismissCorruptNotice: (() -> Unit)?,
     onSelectLayout: (GamepadLayout) -> Unit,
     onCreateBlankLayout: (() -> Unit)?,
     onDuplicateLayout: ((GamepadLayout) -> Unit)?,
@@ -415,6 +421,35 @@ private fun LayoutMenuPage(
     onImportLayout: (() -> Unit)?
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (corruptFileNotice != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF3A2E1B))
+                    .border(1.dp, Color(0xFF8C6D32), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = corruptFileNotice,
+                    color = Color(0xFFFFE0A3),
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                if (onDismissCorruptNotice != null) {
+                    Text(
+                        text = "Dismiss",
+                        color = Color(0xFF8AB4F8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onDismissCorruptNotice() }
+                    )
+                }
+            }
+        }
+
         if (!activeLayout.isBuiltIn && onEditLayout != null) {
             Row(
                 modifier = Modifier

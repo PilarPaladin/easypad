@@ -85,32 +85,49 @@ class LayoutRepository(
     private val _userLayouts = MutableStateFlow<List<GamepadLayout>>(emptyList())
     val userLayouts: StateFlow<List<GamepadLayout>> = _userLayouts.asStateFlow()
 
+    private val _corruptFileNotice = MutableStateFlow<String?>(null)
+    val corruptFileNotice: StateFlow<String?> = _corruptFileNotice.asStateFlow()
+
+    @Volatile
     var corruptFileDetected: Boolean = false
         private set
 
+    val corruptBackupFile: File
+        get() = File(storageFile.parentFile, "${storageFile.nameWithoutExtension}.corrupt.bak")
+
     init {
         loadFromDisk()
+    }
+
+    fun dismissCorruptNotice() {
+        _corruptFileNotice.value = null
     }
 
     fun loadFromDisk() {
         if (!storageFile.exists()) {
             _userLayouts.value = emptyList()
             corruptFileDetected = false
+            _corruptFileNotice.value = null
             return
         }
         val raw = runCatching { storageFile.readText() }.getOrNull()
         if (raw == null) {
             corruptFileDetected = true
+            _corruptFileNotice.value =
+                "Saved layouts could not be read. A backup (${corruptBackupFile.name}) will be saved before writing new layouts."
             _userLayouts.value = emptyList()
             return
         }
         val decoded = LayoutJsonCodec.decodeStore(raw)
         if (decoded.isSuccess) {
             corruptFileDetected = false
+            _corruptFileNotice.value = null
             _userLayouts.value = decoded.getOrThrow()
         } else {
             // Non-destructive: report empty library without overwriting corrupt file
             corruptFileDetected = true
+            _corruptFileNotice.value =
+                "Saved layouts file was corrupt. A backup (${corruptBackupFile.name}) will be saved before writing new layouts."
             _userLayouts.value = emptyList()
         }
     }
@@ -187,6 +204,14 @@ class LayoutRepository(
         val writeAction = {
             try {
                 storageFile.parentFile?.mkdirs()
+                if (corruptFileDetected && storageFile.exists()) {
+                    try {
+                        storageFile.copyTo(corruptBackupFile, overwrite = true)
+                        _corruptFileNotice.value =
+                            "Corrupt layouts file was backed up to ${corruptBackupFile.name}."
+                    } catch (_: Throwable) {
+                    }
+                }
                 val tmp = File(storageFile.parentFile, "${storageFile.name}.tmp")
                 tmp.writeText(LayoutJsonCodec.encodeStore(snapshot))
                 if (!tmp.renameTo(storageFile)) {

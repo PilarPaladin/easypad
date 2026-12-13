@@ -65,9 +65,24 @@ class LayoutRepositoryTest {
         val repo = LayoutRepository(storeFile)
         try {
             assertTrue(repo.corruptFileDetected)
+            assertTrue(repo.corruptFileNotice.value != null)
             assertTrue(repo.userLayouts.value.isEmpty())
             // Corrupt file must NOT be overwritten on load
             assertEquals(corruptText, storeFile.readText())
+            assertFalse(repo.corruptBackupFile.exists())
+
+            // Saving a new layout must back up the corrupt file to layouts_v1.corrupt.bak first
+            repo.createBlankLayout("Fresh Layout")
+            repo.flushForTests()
+            assertTrue("Expected corrupt backup file at ${repo.corruptBackupFile}", repo.corruptBackupFile.exists())
+            assertEquals("layouts_v1.corrupt.bak", repo.corruptBackupFile.name)
+            assertEquals(corruptText, repo.corruptBackupFile.readText())
+            assertFalse(repo.corruptFileDetected)
+            assertTrue(repo.corruptFileNotice.value?.contains("layouts_v1.corrupt.bak") == true)
+
+            // Notice can be dismissed cleanly
+            repo.dismissCorruptNotice()
+            assertNull(repo.corruptFileNotice.value)
         } finally {
             repo.close()
         }

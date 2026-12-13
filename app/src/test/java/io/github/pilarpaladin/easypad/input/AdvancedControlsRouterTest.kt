@@ -93,4 +93,40 @@ class AdvancedControlsRouterTest {
         assertFalse(router.rightProgressiveTrigger.active)
         assertEquals(0f, router.currentState.rightTrigger, 0.0001f)
     }
+
+    @Test
+    fun dynamicStickDeadzoneLiftInvalidatesCleanlyAndIdleDoesNotRedraw() {
+        val router = TouchRouter()
+        val dynZone = ResolvedControl(
+            ControlElement.Stick("dyn_ls", 0.25f, 0.5f, 0.4f, 0.5f, StickSide.LEFT, StickMode.DYNAMIC, throwRadius = 0.12f),
+            cx = 300f, cy = 400f, width = 400f, height = 400f, throwRadiusPx = 100f
+        )
+        router.setControls(listOf(dynZone), 1920f, 1080f)
+
+        // Touchdown spawns ring visually at neutral (0, 0)
+        assertTrue(router.onPointerDown(0, 250f, 400f))
+        assertTrue(router.leftDynamicStick.active)
+        assertTrue(router.lastVisualStateChanged)
+        assertFalse(router.lastHidStateChanged)
+
+        // Stationary move at exact same point produces no redundant redraw
+        assertFalse(router.onPointerMove(0, 250f, 400f))
+        assertFalse(router.lastVisualStateChanged)
+        assertFalse(router.lastHidStateChanged)
+
+        // Small move inside 12% deadzone moves cap visually without HID change
+        assertTrue(router.onPointerMove(0, 256f, 400f))
+        assertTrue(router.lastVisualStateChanged)
+        assertFalse(router.lastHidStateChanged)
+
+        // Lifting inside deadzone dismisses dynamic stick AND signals visual invalidation (fixes ghosting!)
+        assertTrue(router.onPointerUp(0))
+        assertFalse(router.leftDynamicStick.active)
+        assertTrue(router.lastVisualStateChanged)
+        assertFalse(router.lastHidStateChanged)
+
+        // Subsequent idle events do not trigger redraws
+        assertFalse(router.onPointerUp(0))
+        assertFalse(router.onPointerDown(1, 1800f, 900f)) // empty area
+    }
 }

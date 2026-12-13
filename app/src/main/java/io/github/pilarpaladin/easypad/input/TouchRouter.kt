@@ -100,6 +100,22 @@ class TouchRouter {
     val leftProgressiveTrigger = ProgressiveTriggerVisualState()
     val rightProgressiveTrigger = ProgressiveTriggerVisualState()
 
+    // Pre-allocated per-control-instance visual state (supports up to 64 controls, zero allocations)
+    var activeControlMask: Long = 0L
+        private set
+    private val controlStickX = FloatArray(MAX_CONTROLS)
+    private val controlStickY = FloatArray(MAX_CONTROLS)
+    private val controlTriggerVal = FloatArray(MAX_CONTROLS)
+    private val controlClusterMemberMask = IntArray(MAX_CONTROLS)
+    private val controlDpadHat = Array(MAX_CONTROLS) { HatDirection.CENTER }
+
+    // Scratch previous-frame buffers for exact visual diffing without allocations
+    private val prevControlStickX = FloatArray(MAX_CONTROLS)
+    private val prevControlStickY = FloatArray(MAX_CONTROLS)
+    private val prevControlTriggerVal = FloatArray(MAX_CONTROLS)
+    private val prevControlClusterMemberMask = IntArray(MAX_CONTROLS)
+    private val prevControlDpadHat = Array(MAX_CONTROLS) { HatDirection.CENTER }
+
     // Track previous rim/notch state for subtle analog haptics
     private var prevLeftStickAtRim = false
     private var prevRightStickAtRim = false
@@ -107,6 +123,12 @@ class TouchRouter {
     private var prevRightTriggerNotch = 0
 
     var currentState: GamepadState = GamepadState.NEUTRAL
+        private set
+
+    var lastHidStateChanged: Boolean = false
+        private set
+
+    var lastVisualStateChanged: Boolean = false
         private set
 
     var lastChangeWasDigitalEdge: Boolean = false
@@ -117,6 +139,26 @@ class TouchRouter {
 
     var lastTriggeredAnalogHaptic: Boolean = false
         private set
+
+    fun isControlActive(controlIndex: Int): Boolean =
+        controlIndex in 0 until MAX_CONTROLS && (activeControlMask and (1L shl controlIndex)) != 0L
+
+    fun isClusterMemberActive(controlIndex: Int, memberIndex: Int): Boolean =
+        controlIndex in 0 until MAX_CONTROLS &&
+            memberIndex in 0 until 32 &&
+            (controlClusterMemberMask[controlIndex] and (1 shl memberIndex)) != 0
+
+    fun getControlStickX(controlIndex: Int): Float =
+        if (controlIndex in 0 until MAX_CONTROLS) controlStickX[controlIndex] else 0f
+
+    fun getControlStickY(controlIndex: Int): Float =
+        if (controlIndex in 0 until MAX_CONTROLS) controlStickY[controlIndex] else 0f
+
+    fun getControlTriggerValue(controlIndex: Int): Float =
+        if (controlIndex in 0 until MAX_CONTROLS) controlTriggerVal[controlIndex] else 0f
+
+    fun getControlDpadHat(controlIndex: Int): HatDirection =
+        if (controlIndex in 0 until MAX_CONTROLS) controlDpadHat[controlIndex] else HatDirection.CENTER
 
     fun setControls(controls: List<ResolvedControl>, surfaceWidth: Float = surfaceWidthPx, surfaceHeight: Float = surfaceHeightPx) {
         activeControls = controls
@@ -166,6 +208,8 @@ class TouchRouter {
         }
 
         if (hitMask == 0L) {
+            lastHidStateChanged = false
+            lastVisualStateChanged = false
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
@@ -176,6 +220,8 @@ class TouchRouter {
             if (existing >= 0) existing else findFreeSlot()
         }
         if (slot < 0) {
+            lastHidStateChanged = false
+            lastVisualStateChanged = false
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
@@ -205,6 +251,8 @@ class TouchRouter {
 
     fun onPointerMove(pointerId: Int, px: Float, py: Float): Boolean {
         if (!updatePointerPosition(pointerId, px, py)) {
+            lastHidStateChanged = false
+            lastVisualStateChanged = false
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
@@ -216,6 +264,8 @@ class TouchRouter {
     fun onPointerUp(pointerId: Int): Boolean {
         val slot = findSlotForId(pointerId)
         if (slot < 0) {
+            lastHidStateChanged = false
+            lastVisualStateChanged = false
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = false
@@ -235,11 +285,26 @@ class TouchRouter {
         rightDynamicStick.active = false
         leftProgressiveTrigger.active = false
         rightProgressiveTrigger.active = false
+        activeControlMask = 0L
+        for (i in 0 until MAX_CONTROLS) {
+            controlStickX[i] = 0f
+            controlStickY[i] = 0f
+            controlTriggerVal[i] = 0f
+            controlClusterMemberMask[i] = 0
+            controlDpadHat[i] = HatDirection.CENTER
+            prevControlStickX[i] = 0f
+            prevControlStickY[i] = 0f
+            prevControlTriggerVal[i] = 0f
+            prevControlClusterMemberMask[i] = 0
+            prevControlDpadHat[i] = HatDirection.CENTER
+        }
         prevLeftStickAtRim = false
         prevRightStickAtRim = false
         prevLeftTriggerNotch = 0
         prevRightTriggerNotch = 0
         currentState = GamepadState.NEUTRAL
+        lastHidStateChanged = true
+        lastVisualStateChanged = true
         lastChangeWasDigitalEdge = true
         lastTriggeredDigitalHaptic = false
         lastTriggeredAnalogHaptic = false
@@ -288,13 +353,52 @@ class TouchRouter {
         var leftProgRaw = 0
         var rightProgRaw = 0
 
+        // Snapshot previous visual state before clearing so spawn/dismiss/cap/readout/instance changes diff accurately
+        val prevLeftDynActive = leftDynamicStick.active
+        val prevLeftDynIdx = leftDynamicStick.controlIndex
+        val prevLeftDynAnchorX = leftDynamicStick.anchorX
+        val prevLeftDynAnchorY = leftDynamicStick.anchorY
+        val prevLeftDynCapX = leftDynamicStick.capX
+        val prevLeftDynCapY = leftDynamicStick.capY
+
+        val prevRightDynActive = rightDynamicStick.active
+        val prevRightDynIdx = rightDynamicStick.controlIndex
+        val prevRightDynAnchorX = rightDynamicStick.anchorX
+        val prevRightDynAnchorY = rightDynamicStick.anchorY
+        val prevRightDynCapX = rightDynamicStick.capX
+        val prevRightDynCapY = rightDynamicStick.capY
+
+        val prevLeftProgActive = leftProgressiveTrigger.active
+        val prevLeftProgIdx = leftProgressiveTrigger.controlIndex
+        val prevLeftProgRaw = leftProgressiveTrigger.rawValue
+
+        val prevRightProgActive = rightProgressiveTrigger.active
+        val prevRightProgIdx = rightProgressiveTrigger.controlIndex
+        val prevRightProgRaw = rightProgressiveTrigger.rawValue
+
+        val prevActiveControlMask = activeControlMask
+
+        val controls = activeControls
+        val limit = minOf(controls.size, MAX_CONTROLS)
+
+        for (i in 0 until limit) {
+            prevControlStickX[i] = controlStickX[i]
+            prevControlStickY[i] = controlStickY[i]
+            prevControlTriggerVal[i] = controlTriggerVal[i]
+            prevControlClusterMemberMask[i] = controlClusterMemberMask[i]
+            prevControlDpadHat[i] = controlDpadHat[i]
+            controlStickX[i] = 0f
+            controlStickY[i] = 0f
+            controlTriggerVal[i] = 0f
+            controlClusterMemberMask[i] = 0
+            controlDpadHat[i] = HatDirection.CENTER
+        }
+        activeControlMask = 0L
+
         leftDynamicStick.active = false
         rightDynamicStick.active = false
         leftProgressiveTrigger.active = false
         rightProgressiveTrigger.active = false
-
-        val controls = activeControls
-        val limit = minOf(controls.size, 64)
 
         for (slot in 0 until MAX_POINTERS) {
             if (!pointerActive[slot]) continue
@@ -310,6 +414,7 @@ class TouchRouter {
                 val bitIndex = java.lang.Long.numberOfTrailingZeros(remaining)
                 remaining = remaining and (remaining - 1L)
                 if (bitIndex >= limit) break
+                activeControlMask = activeControlMask or (1L shl bitIndex)
                 val rc = controls[bitIndex]
                 when (val el = rc.element) {
                     is ControlElement.Button -> {
@@ -327,28 +432,36 @@ class TouchRouter {
                                 surfaceHeightPx = surfaceHeightPx
                             )
                             val norm = ProgressiveTriggerMath.rawToNormalized(raw)
+                            if (norm > controlTriggerVal[bitIndex]) {
+                                controlTriggerVal[bitIndex] = norm
+                            }
                             if (el.side == TriggerSide.LEFT) {
-                                lt = norm
-                                leftProgRaw = raw
+                                lt = maxOf(lt, norm)
+                                leftProgRaw = maxOf(leftProgRaw, raw)
                                 leftProgressiveTrigger.active = true
                                 leftProgressiveTrigger.controlIndex = bitIndex
                                 leftProgressiveTrigger.rawValue = raw
                             } else {
-                                rt = norm
-                                rightProgRaw = raw
+                                rt = maxOf(rt, norm)
+                                rightProgRaw = maxOf(rightProgRaw, raw)
                                 rightProgressiveTrigger.active = true
                                 rightProgressiveTrigger.controlIndex = bitIndex
                                 rightProgressiveTrigger.rawValue = raw
                             }
                         } else {
+                            controlTriggerVal[bitIndex] = 1f
                             if (el.side == TriggerSide.LEFT) lt = 1f else rt = 1f
                         }
                     }
                     is ControlElement.Cluster -> {
-                        val btn = ClusterResolver.resolveMember(
+                        val memberIdx = ClusterResolver.resolveMemberIndex(
                             px, py, rc.cx, rc.cy, rc.width, rc.height, el.members
                         )
-                        if (btn != null) {
+                        if (memberIdx >= 0) {
+                            if (memberIdx < 32) {
+                                controlClusterMemberMask[bitIndex] = controlClusterMemberMask[bitIndex] or (1 shl memberIdx)
+                            }
+                            val btn = el.members[memberIdx].button
                             mask = mask or (1 shl btn.bitIndex)
                         }
                     }
@@ -357,6 +470,7 @@ class TouchRouter {
                         val dir = ClusterResolver.resolveDpadCross(
                             px, py, rc.cx, rc.cy, minOf(rc.width, rc.height) * 0.5f
                         )
+                        controlDpadHat[bitIndex] = dir
                         if (dir != HatDirection.CENTER) {
                             crossHat = dir
                         }
@@ -378,6 +492,8 @@ class TouchRouter {
                                 anchorY = downY,
                                 throwRadiusPx = rc.throwRadiusPx
                             )
+                            controlStickX[bitIndex] = out.x
+                            controlStickY[bitIndex] = out.y
                             if (el.side == StickSide.LEFT) {
                                 lx = out.x
                                 ly = out.y
@@ -419,13 +535,17 @@ class TouchRouter {
                                 nx = 0f
                                 ny = 0f
                             }
+                            val clampedX = nx.coerceIn(-1f, 1f)
+                            val clampedY = ny.coerceIn(-1f, 1f)
+                            controlStickX[bitIndex] = clampedX
+                            controlStickY[bitIndex] = clampedY
                             if (el.side == StickSide.LEFT) {
-                                lx = nx.coerceIn(-1f, 1f)
-                                ly = ny.coerceIn(-1f, 1f)
+                                lx = clampedX
+                                ly = clampedY
                                 leftRimNow = atRim
                             } else {
-                                rx = nx.coerceIn(-1f, 1f)
-                                ry = ny.coerceIn(-1f, 1f)
+                                rx = clampedX
+                                ry = clampedY
                                 rightRimNow = atRim
                             }
                         }
@@ -454,6 +574,49 @@ class TouchRouter {
         prevLeftTriggerNotch = leftNotchNow
         prevRightTriggerNotch = rightNotchNow
 
+        var visualChanged =
+            prevLeftDynActive != leftDynamicStick.active ||
+            (leftDynamicStick.active && (
+                prevLeftDynIdx != leftDynamicStick.controlIndex ||
+                    prevLeftDynAnchorX != leftDynamicStick.anchorX ||
+                    prevLeftDynAnchorY != leftDynamicStick.anchorY ||
+                    prevLeftDynCapX != leftDynamicStick.capX ||
+                    prevLeftDynCapY != leftDynamicStick.capY
+                )) ||
+            prevRightDynActive != rightDynamicStick.active ||
+            (rightDynamicStick.active && (
+                prevRightDynIdx != rightDynamicStick.controlIndex ||
+                    prevRightDynAnchorX != rightDynamicStick.anchorX ||
+                    prevRightDynAnchorY != rightDynamicStick.anchorY ||
+                    prevRightDynCapX != rightDynamicStick.capX ||
+                    prevRightDynCapY != rightDynamicStick.capY
+                )) ||
+            prevLeftProgActive != leftProgressiveTrigger.active ||
+            (leftProgressiveTrigger.active && (
+                prevLeftProgIdx != leftProgressiveTrigger.controlIndex ||
+                    prevLeftProgRaw != leftProgressiveTrigger.rawValue
+                )) ||
+            prevRightProgActive != rightProgressiveTrigger.active ||
+            (rightProgressiveTrigger.active && (
+                prevRightProgIdx != rightProgressiveTrigger.controlIndex ||
+                    prevRightProgRaw != rightProgressiveTrigger.rawValue
+                )) ||
+            prevActiveControlMask != activeControlMask
+
+        if (!visualChanged) {
+            for (i in 0 until limit) {
+                if (prevControlStickX[i] != controlStickX[i] ||
+                    prevControlStickY[i] != controlStickY[i] ||
+                    prevControlTriggerVal[i] != controlTriggerVal[i] ||
+                    prevControlClusterMemberMask[i] != controlClusterMemberMask[i] ||
+                    prevControlDpadHat[i] != controlDpadHat[i]
+                ) {
+                    visualChanged = true
+                    break
+                }
+            }
+        }
+
         val prev = currentState
         val stateChanged = prev.leftStickX != lx ||
             prev.leftStickY != ly ||
@@ -464,12 +627,14 @@ class TouchRouter {
             prev.hatDirection != hat ||
             prev.buttonsMask != mask
 
+        lastHidStateChanged = stateChanged
+        lastVisualStateChanged = visualChanged
+
         if (!stateChanged) {
             lastChangeWasDigitalEdge = false
             lastTriggeredDigitalHaptic = false
             lastTriggeredAnalogHaptic = analogTick
-            // Return true if dynamic stick spawned/dismissed visually even at neutral (0,0)
-            return leftDynamicStick.active || rightDynamicStick.active
+            return visualChanged
         }
 
         val next = GamepadState(lx, ly, rx, ry, lt, rt, hat, mask)
@@ -497,5 +662,6 @@ class TouchRouter {
 
     companion object {
         const val MAX_POINTERS = 16
+        const val MAX_CONTROLS = 64
     }
 }

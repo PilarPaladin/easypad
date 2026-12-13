@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val service = hidService
                 val userLayouts by layoutRepository.userLayouts.collectAsState()
+                val corruptFileNotice by layoutRepository.corruptFileNotice.collectAsState()
                 val stateFlow = remember(service) {
                     service?.connectionState ?: fallbackConnectionFlow
                 }
@@ -254,6 +255,8 @@ class MainActivity : ComponentActivity() {
                             connectionState = connState,
                             activeLayout = activeLayout,
                             userLayouts = userLayouts,
+                            corruptFileNotice = corruptFileNotice,
+                            onDismissCorruptNotice = { layoutRepository.dismissCorruptNotice() },
                             gyroConfig = gyroConfig,
                             isGyroAvailable = gyroController.isHardwareAvailable,
                             hapticsConfig = hapticsConfig,

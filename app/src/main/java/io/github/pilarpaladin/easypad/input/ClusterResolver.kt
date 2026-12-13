@@ -22,13 +22,30 @@ object ClusterResolver {
         heightPx: Float,
         members: List<ClusterMember>
     ): GamepadButton? {
-        if (members.isEmpty()) return null
+        val idx = resolveMemberIndex(px, py, centerX, centerY, widthPx, heightPx, members)
+        return if (idx >= 0) members[idx].button else null
+    }
+
+    /**
+     * Zero-allocation variant returning the winning member index (or -1 if empty)
+     * so per-instance highlights can distinguish duplicate buttons across clusters.
+     */
+    fun resolveMemberIndex(
+        px: Float,
+        py: Float,
+        centerX: Float,
+        centerY: Float,
+        widthPx: Float,
+        heightPx: Float,
+        members: List<ClusterMember>
+    ): Int {
+        if (members.isEmpty()) return -1
         val minDim = minOf(widthPx, heightPx)
 
-        var bestContained: GamepadButton? = null
+        var bestContainedIdx = -1
         var bestContainedDist = Float.MAX_VALUE
 
-        var bestNearest: GamepadButton? = null
+        var bestNearestIdx = -1
         var bestNearestDist = Float.MAX_VALUE
 
         for (i in members.indices) {
@@ -40,14 +57,14 @@ object ClusterResolver {
 
             if (dist <= r && dist < bestContainedDist) {
                 bestContainedDist = dist
-                bestContained = m.button
+                bestContainedIdx = i
             }
             if (dist < bestNearestDist) {
                 bestNearestDist = dist
-                bestNearest = m.button
+                bestNearestIdx = i
             }
         }
-        return bestContained ?: bestNearest
+        return if (bestContainedIdx >= 0) bestContainedIdx else bestNearestIdx
     }
 
     /**
