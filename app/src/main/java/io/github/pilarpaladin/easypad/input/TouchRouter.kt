@@ -88,6 +88,8 @@ class TouchRouter {
     private val pointerY = FloatArray(MAX_POINTERS)
     private val pointerDownX = FloatArray(MAX_POINTERS)
     private val pointerDownY = FloatArray(MAX_POINTERS)
+    private val pointerAnchorX = FloatArray(MAX_POINTERS)
+    private val pointerAnchorY = FloatArray(MAX_POINTERS)
     private val pointerControlMask = LongArray(MAX_POINTERS)
 
     private var activeControls: List<ResolvedControl> = emptyList()
@@ -234,6 +236,8 @@ class TouchRouter {
         pointerY[slot] = py
         pointerDownX[slot] = px
         pointerDownY[slot] = py
+        pointerAnchorX[slot] = px
+        pointerAnchorY[slot] = py
         pointerControlMask[slot] = hitMask
 
         return recomputeAndDiff()
@@ -484,14 +488,21 @@ class TouchRouter {
                         }
                     }
                     is ControlElement.Stick -> {
+                        val dz = el.effectiveDeadzone()
                         if (el.mode == StickMode.DYNAMIC) {
                             val out = DynamicStickMath.evaluate(
                                 px = px,
                                 py = py,
-                                anchorX = downX,
-                                anchorY = downY,
-                                throwRadiusPx = rc.throwRadiusPx
+                                anchorX = pointerAnchorX[slot],
+                                anchorY = pointerAnchorY[slot],
+                                throwRadiusPx = rc.throwRadiusPx,
+                                deadzoneFraction = dz,
+                                anchorMode = el.anchorMode,
+                                surfaceWidthPx = surfaceWidthPx,
+                                surfaceHeightPx = surfaceHeightPx
                             )
+                            pointerAnchorX[slot] = out.anchorX
+                            pointerAnchorY[slot] = out.anchorY
                             controlStickX[bitIndex] = out.x
                             controlStickY[bitIndex] = out.y
                             if (el.side == StickSide.LEFT) {
@@ -500,8 +511,8 @@ class TouchRouter {
                                 leftRimNow = out.atOuterRim
                                 leftDynamicStick.active = true
                                 leftDynamicStick.controlIndex = bitIndex
-                                leftDynamicStick.anchorX = downX
-                                leftDynamicStick.anchorY = downY
+                                leftDynamicStick.anchorX = out.anchorX
+                                leftDynamicStick.anchorY = out.anchorY
                                 leftDynamicStick.capX = out.clampedCapX
                                 leftDynamicStick.capY = out.clampedCapY
                                 leftDynamicStick.throwRadiusPx = rc.throwRadiusPx
@@ -511,42 +522,32 @@ class TouchRouter {
                                 rightRimNow = out.atOuterRim
                                 rightDynamicStick.active = true
                                 rightDynamicStick.controlIndex = bitIndex
-                                rightDynamicStick.anchorX = downX
-                                rightDynamicStick.anchorY = downY
+                                rightDynamicStick.anchorX = out.anchorX
+                                rightDynamicStick.anchorY = out.anchorY
                                 rightDynamicStick.capX = out.clampedCapX
                                 rightDynamicStick.capY = out.clampedCapY
                                 rightDynamicStick.throwRadiusPx = rc.throwRadiusPx
                             }
                         } else {
                             val radius = minOf(rc.width, rc.height) * 0.5f
-                            val dx = px - rc.cx
-                            val dy = py - rc.cy
-                            val dist = hypot(dx, dy)
-                            val nx: Float
-                            val ny: Float
-                            val atRim = radius > 0f && dist >= radius * 0.99f
-                            if (dist > radius && dist > 0f) {
-                                nx = dx / dist
-                                ny = dy / dist
-                            } else if (radius > 0f) {
-                                nx = dx / radius
-                                ny = dy / radius
-                            } else {
-                                nx = 0f
-                                ny = 0f
-                            }
-                            val clampedX = nx.coerceIn(-1f, 1f)
-                            val clampedY = ny.coerceIn(-1f, 1f)
-                            controlStickX[bitIndex] = clampedX
-                            controlStickY[bitIndex] = clampedY
+                            val out = DynamicStickMath.evaluate(
+                                px = px,
+                                py = py,
+                                anchorX = rc.cx,
+                                anchorY = rc.cy,
+                                throwRadiusPx = radius,
+                                deadzoneFraction = dz
+                            )
+                            controlStickX[bitIndex] = out.x
+                            controlStickY[bitIndex] = out.y
                             if (el.side == StickSide.LEFT) {
-                                lx = clampedX
-                                ly = clampedY
-                                leftRimNow = atRim
+                                lx = out.x
+                                ly = out.y
+                                leftRimNow = out.atOuterRim
                             } else {
-                                rx = clampedX
-                                ry = clampedY
-                                rightRimNow = atRim
+                                rx = out.x
+                                ry = out.y
+                                rightRimNow = out.atOuterRim
                             }
                         }
                     }

@@ -32,12 +32,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.DpadArm
 import io.github.pilarpaladin.easypad.model.GamepadLayout
+import io.github.pilarpaladin.easypad.model.StickAnchorMode
 import io.github.pilarpaladin.easypad.model.StickMode
 import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TriggerMode
@@ -89,6 +92,20 @@ fun LayoutEditorOverlay(
     var pendingPlacement by remember { mutableStateOf<List<ControlElement>?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var throwPreviewActive by remember { mutableStateOf(false) }
+    var throwPreviewNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(throwPreviewNonce) {
+        if (throwPreviewNonce > 0) {
+            throwPreviewActive = true
+            delay(2000L)
+            throwPreviewActive = false
+        }
+    }
+
+    LaunchedEffect(selectedIndex) {
+        throwPreviewActive = false
+    }
 
     // Keep selectedIndex valid if controls list shrinks
     if (selectedIndex >= layout.controls.size) {
@@ -266,7 +283,8 @@ fun LayoutEditorOverlay(
 
             // Selection outline + 8 exterior resize handles with directional double-arrow indicators
             if (selectedIndex in layout.controls.indices && pendingPlacement == null) {
-                val b = EditorGeometry.toPixelBounds(layout.controls[selectedIndex], size.width, size.height)
+                val selEl = layout.controls[selectedIndex]
+                val b = EditorGeometry.toPixelBounds(selEl, size.width, size.height)
                 val accent = Color(0xFF4285F4)
                 drawRoundRect(
                     color = accent,
@@ -275,6 +293,54 @@ fun LayoutEditorOverlay(
                     cornerRadius = CornerRadius(10f, 10f),
                     style = Stroke(width = 2.dp.toPx())
                 )
+
+                // Live translucent throw-radius preview ring inside dynamic stick zone
+                if (selEl is ControlElement.Stick && selEl.mode == StickMode.DYNAMIC) {
+                    val unit = EditorGeometry.layoutUnit(size.width, size.height)
+                    val throwR = (selEl.throwRadius * unit).coerceAtLeast(36f)
+                    val ringAlpha = if (throwPreviewActive) 0.28f else 0.10f
+                    val strokeAlpha = if (throwPreviewActive) 0.90f else 0.35f
+                    drawCircle(
+                        color = accent.copy(alpha = ringAlpha),
+                        radius = throwR,
+                        center = Offset(b.cx, b.cy)
+                    )
+                    drawCircle(
+                        color = Color(0xFF8AB4F8).copy(alpha = strokeAlpha),
+                        radius = throwR,
+                        center = Offset(b.cx, b.cy),
+                        style = Stroke(width = if (throwPreviewActive) 2.5.dp.toPx() else 1.5.dp.toPx())
+                    )
+                    if (throwPreviewActive) {
+                        val dz = selEl.effectiveDeadzone()
+                        if (dz > 0f) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.45f),
+                                radius = throwR * dz,
+                                center = Offset(b.cx, b.cy),
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
+                        drawCircle(
+                            color = Color(0xFF8AB4F8).copy(alpha = 0.55f),
+                            radius = throwR * 0.44f,
+                            center = Offset(b.cx, b.cy)
+                        )
+                        val pct = (selEl.throwRadius * 100f).toInt()
+                        drawIntoCanvas { c ->
+                            previewGlyphDrawer.drawFittedText(
+                                c.nativeCanvas,
+                                "Throw $pct%",
+                                b.cx,
+                                b.cy + throwR + 18f,
+                                24f,
+                                b.width * 0.9f,
+                                android.graphics.Color.WHITE
+                            )
+                        }
+                    }
+                }
+
                 for ((handle, pos) in EditorGeometry.handlePositions(b, handleOffsetPx)) {
                     val center = Offset(pos.first, pos.second)
                     drawCircle(color = Color(0xFF1A1C22), radius = handleVisualRadiusPx, center = center)
@@ -380,20 +446,37 @@ fun LayoutEditorOverlay(
                                     }
                                 }
                                 is ControlElement.Stick -> {
-                                    val nextMode = if (sel.mode == StickMode.FIXED) StickMode.DYNAMIC else StickMode.FIXED
-                                    EditorPill(if (sel.mode == StickMode.FIXED) "Fixed" else "Dynamic", compact = true) {
-                                        val updated = sel.copy(mode = nextMode)
+                                    EditorPill(if (sel.mode == StickMode.FIXED) "Locked" else "Dynamic", compact = true) {
+                                        val updated = EditorGeometry.toggleStickMode(sel, surfaceW, surfaceH)
                                         onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                     }
                                     if (sel.mode == StickMode.DYNAMIC) {
                                         EditorPill("R−", compact = true) {
                                             val updated = sel.copy(throwRadius = (sel.throwRadius - 0.015f).coerceAtLeast(0.07f))
                                             onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                            throwPreviewNonce++
                                         }
                                         EditorPill("R+", compact = true) {
                                             val updated = sel.copy(throwRadius = (sel.throwRadius + 0.015f).coerceAtMost(0.24f))
                                             onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                            throwPreviewNonce++
                                         }
+                                        val anchorLabel = if (sel.anchorMode == StickAnchorMode.STATIONARY) "Stationary" else "Follow"
+                                        EditorPill(anchorLabel, compact = true) {
+                                            val nextAnchor = if (sel.anchorMode == StickAnchorMode.STATIONARY) {
+                                                StickAnchorMode.FOLLOWING
+                                            } else {
+                                                StickAnchorMode.STATIONARY
+                                            }
+                                            val updated = sel.copy(anchorMode = nextAnchor)
+                                            onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
+                                        }
+                                    }
+                                    val dzPct = (sel.effectiveDeadzone() * 100f).toInt()
+                                    EditorPill("DZ $dzPct%", compact = true) {
+                                        val nextDz = EditorGeometry.nextStickDeadzone(sel.effectiveDeadzone())
+                                        val updated = sel.copy(deadzone = nextDz)
+                                        onLayoutChanged(layout.copy(controls = layout.controls.toMutableList().also { it[selectedIndex] = updated }))
                                     }
                                 }
                                 is ControlElement.Cluster -> {

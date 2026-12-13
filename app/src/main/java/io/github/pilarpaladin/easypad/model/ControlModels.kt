@@ -12,6 +12,9 @@ enum class TriggerSide { LEFT, RIGHT }
 enum class StickMode { FIXED, DYNAMIC }
 
 @Serializable
+enum class StickAnchorMode { STATIONARY, FOLLOWING }
+
+@Serializable
 enum class TriggerMode { DIGITAL, PROGRESSIVE }
 
 @Serializable
@@ -113,8 +116,27 @@ sealed interface ControlElement {
         val side: StickSide,
         val mode: StickMode = StickMode.FIXED,
         /** Decoupled throw radius (normalized to layout unit) preserved across Fixed/Dynamic toggles. */
-        val throwRadius: Float = 0.12f
-    ) : ControlElement
+        val throwRadius: Float = 0.12f,
+        /** Independent dynamic spawn zone dimensions preserved losslessly across Fixed/Dynamic toggles. */
+        val areaWidth: Float? = null,
+        val areaHeight: Float? = null,
+        /** Anchor behavior in DYNAMIC mode: stationary at touchdown or following thumb past rim. */
+        val anchorMode: StickAnchorMode = StickAnchorMode.STATIONARY,
+        /** Optional per-stick circular deadzone fraction (null defaults to 0% Fixed, 12% Dynamic). */
+        val deadzone: Float? = null
+    ) : ControlElement {
+        fun activeWidth(): Float = if (mode == StickMode.DYNAMIC) (areaWidth ?: width) else width
+        fun activeHeight(): Float = if (mode == StickMode.DYNAMIC) (areaHeight ?: height) else height
+        fun effectiveDeadzone(): Float =
+            (deadzone ?: if (mode == StickMode.DYNAMIC) DEFAULT_DYNAMIC_DEADZONE else 0f).coerceIn(0f, 0.45f)
+
+        companion object {
+            const val DEFAULT_DYNAMIC_AREA_W = 0.36f
+            const val DEFAULT_DYNAMIC_AREA_H = 0.42f
+            const val DEFAULT_DYNAMIC_DEADZONE = 0.12f
+            val DEADZONE_STEPS = listOf(0.0f, 0.08f, 0.12f, 0.18f)
+        }
+    }
 
     @Serializable
     data class Dpad(

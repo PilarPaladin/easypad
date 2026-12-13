@@ -1,5 +1,6 @@
 package io.github.pilarpaladin.easypad.input
 
+import io.github.pilarpaladin.easypad.model.StickAnchorMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,5 +49,49 @@ class DynamicStickTest {
         // Diagonal overshoot clamps circularly to magnitude 1.0
         val diag = DynamicStickMath.evaluate(500f, 600f, 300f, 400f, 100f)
         assertEquals(1f, hypot(diag.x, diag.y), 0.005f)
+    }
+
+    @Test
+    fun followingAnchorTowsPastRimAndReversesImmediately() {
+        // Drag 150px right with throwRadius=100 -> anchor tows +50px right (300 -> 350)
+        val tow = DynamicStickMath.evaluate(
+            px = 450f, py = 400f,
+            anchorX = 300f, anchorY = 400f,
+            throwRadiusPx = 100f,
+            deadzoneFraction = 0.12f,
+            anchorMode = StickAnchorMode.FOLLOWING,
+            surfaceWidthPx = 1920f,
+            surfaceHeightPx = 1080f
+        )
+        assertEquals(350f, tow.anchorX, 0.5f)
+        assertEquals(400f, tow.anchorY, 0.5f)
+        assertEquals(1f, tow.x, 0.005f)
+        assertTrue(tow.atOuterRim)
+
+        // Reverse 20px left (px=430) relative to towed anchor (350) -> immediate drop below 1.0
+        val rev = DynamicStickMath.evaluate(
+            px = 430f, py = 400f,
+            anchorX = tow.anchorX, anchorY = tow.anchorY,
+            throwRadiusPx = 100f,
+            deadzoneFraction = 0.12f,
+            anchorMode = StickAnchorMode.FOLLOWING,
+            surfaceWidthPx = 1920f,
+            surfaceHeightPx = 1080f
+        )
+        assertEquals(350f, rev.anchorX, 0.5f)
+        assertTrue("Expected immediate reverse response < 0.85, got ${rev.x}", rev.x in 0.70f..0.85f)
+    }
+
+    @Test
+    fun zeroAndCustomDeadzonesWorkCleanly() {
+        // 0% deadzone responds linearly from 1px
+        val zeroDz = DynamicStickMath.evaluate(305f, 400f, 300f, 400f, 100f, deadzoneFraction = 0f)
+        assertEquals(0.05f, zeroDz.x, 0.002f)
+
+        // 18% deadzone rejects 17px and starts cleanly past 18px
+        val inside18 = DynamicStickMath.evaluate(317f, 400f, 300f, 400f, 100f, deadzoneFraction = 0.18f)
+        assertEquals(0f, inside18.x, 0.0001f)
+        val outside18 = DynamicStickMath.evaluate(320f, 400f, 300f, 400f, 100f, deadzoneFraction = 0.18f)
+        assertTrue(outside18.x > 0.01f && outside18.x < 0.05f)
     }
 }

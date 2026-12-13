@@ -3,6 +3,9 @@ package io.github.pilarpaladin.easypad.ui.editor
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.GamepadButton
+import io.github.pilarpaladin.easypad.model.StickAnchorMode
+import io.github.pilarpaladin.easypad.model.StickMode
+import io.github.pilarpaladin.easypad.model.StickSide
 import io.github.pilarpaladin.easypad.model.TriggerMode
 import io.github.pilarpaladin.easypad.model.TriggerSide
 import org.junit.Assert.assertEquals
@@ -188,5 +191,61 @@ class EditorGeometryTest {
         assertEquals(4, topMember.button.bitIndex)
         assertEquals("X", leftMember.label)
         assertEquals(3, leftMember.button.bitIndex)
+    }
+
+    @Test
+    fun losslessStickModeSwitchingPreservesFixedDynamicDimensionsThrowAndOptions() {
+        val w = 1920f
+        val h = 1080f
+        val fixed = ControlElement.Stick(
+            id = "ls",
+            cx = 0.25f, cy = 0.50f,
+            width = 0.25f, height = 0.25f,
+            side = StickSide.LEFT,
+            mode = StickMode.FIXED,
+            throwRadius = 0.14f,
+            anchorMode = StickAnchorMode.FOLLOWING,
+            deadzone = 0.08f
+        )
+
+        // Toggle Fixed -> Dynamic
+        val dyn = EditorGeometry.toggleStickMode(fixed, w, h)
+        assertEquals(StickMode.DYNAMIC, dyn.mode)
+        assertEquals(0.25f, dyn.width, 0.0001f)
+        assertEquals(0.25f, dyn.height, 0.0001f)
+        assertTrue(dyn.activeWidth() >= 0.35f)
+        assertEquals(0.14f, dyn.throwRadius, 0.0001f)
+        assertEquals(StickAnchorMode.FOLLOWING, dyn.anchorMode)
+        assertEquals(0.08f, dyn.effectiveDeadzone(), 0.0001f)
+
+        // Resize dynamic spawn zone wider via East handle
+        val resizedDyn = EditorGeometry.applyHandleResize(
+            dyn, ResizeHandle.E, 120f, 0f, w, h, snapToGrid = false
+        ) as ControlElement.Stick
+        val customZoneW = resizedDyn.activeWidth()
+        val customZoneH = resizedDyn.activeHeight()
+        assertTrue(customZoneW > dyn.activeWidth() + 0.05f)
+        // Fixed diameter must be completely untouched
+        assertEquals(0.25f, resizedDyn.width, 0.0001f)
+        assertEquals(0.25f, resizedDyn.height, 0.0001f)
+
+        // Toggle Dynamic -> Fixed -> restores exact Fixed diameter
+        val backFixed = EditorGeometry.toggleStickMode(resizedDyn, w, h)
+        assertEquals(StickMode.FIXED, backFixed.mode)
+        assertEquals(0.25f, backFixed.activeWidth(), 0.0001f)
+        assertEquals(0.25f, backFixed.activeHeight(), 0.0001f)
+
+        // Toggle Fixed -> Dynamic again -> restores exact custom Dynamic zone & throwRadius
+        val backDyn = EditorGeometry.toggleStickMode(backFixed, w, h)
+        assertEquals(StickMode.DYNAMIC, backDyn.mode)
+        assertEquals(customZoneW, backDyn.activeWidth(), 0.0001f)
+        assertEquals(customZoneH, backDyn.activeHeight(), 0.0001f)
+        assertEquals(0.14f, backDyn.throwRadius, 0.0001f)
+
+        // Verify stepped deadzone progression
+        assertEquals(0.08f, EditorGeometry.nextStickDeadzone(0.0f), 0.001f)
+        assertEquals(0.12f, EditorGeometry.nextStickDeadzone(0.08f), 0.001f)
+        assertEquals(0.18f, EditorGeometry.nextStickDeadzone(0.12f), 0.001f)
+        assertEquals(0.0f, EditorGeometry.nextStickDeadzone(0.18f), 0.001f)
     }
 }

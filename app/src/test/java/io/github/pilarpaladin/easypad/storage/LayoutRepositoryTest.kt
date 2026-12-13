@@ -107,4 +107,41 @@ class LayoutRepositoryTest {
             repo.close()
         }
     }
+
+    @Test
+    fun legacyStickJsonWithoutAreaOrDeadzoneFieldsLoadsCleanly() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "layouts": [
+                {
+                  "id": "user_legacy",
+                  "name": "Legacy Pad",
+                  "isBuiltIn": false,
+                  "controls": [
+                    {
+                      "type": "io.github.pilarpaladin.easypad.model.ControlElement.Stick",
+                      "id": "ls_old",
+                      "cx": 0.25,
+                      "cy": 0.5,
+                      "width": 0.40,
+                      "height": 0.45,
+                      "side": "LEFT",
+                      "mode": "DYNAMIC",
+                      "throwRadius": 0.13
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val decoded = LayoutJsonCodec.decodeStore(legacyJson).getOrThrow()
+        assertEquals(1, decoded.size)
+        val stick = decoded.first().controls.first() as io.github.pilarpaladin.easypad.model.ControlElement.Stick
+        assertEquals(0.40f, stick.activeWidth(), 0.001f)
+        assertEquals(0.45f, stick.activeHeight(), 0.001f)
+        assertEquals(io.github.pilarpaladin.easypad.model.StickAnchorMode.STATIONARY, stick.anchorMode)
+        assertEquals(0.12f, stick.effectiveDeadzone(), 0.001f)
+    }
 }

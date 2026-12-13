@@ -194,8 +194,8 @@ private class GamepadView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
         val unit = minOf(h, w * 9f / 16f)
         resolvedControls = l.controls.map { el ->
-            val cw = el.width * unit
-            val ch = el.height * unit
+            val cw = (if (el is ControlElement.Stick) el.activeWidth() else el.width) * unit
+            val ch = (if (el is ControlElement.Stick) el.activeHeight() else el.height) * unit
             val throwPx = if (el is ControlElement.Stick) {
                 if (el.mode == StickMode.DYNAMIC) {
                     (el.throwRadius * unit).coerceAtLeast(36f)

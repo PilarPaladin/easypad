@@ -47,12 +47,18 @@ object EditorGeometry {
     fun gridCellPx(surfaceWidth: Float, surfaceHeight: Float): Float =
         (layoutUnit(surfaceWidth, surfaceHeight) / GRID_DIVISIONS).coerceAtLeast(4f)
 
+    fun effectiveWidth(el: ControlElement): Float =
+        if (el is ControlElement.Stick) el.activeWidth() else el.width
+
+    fun effectiveHeight(el: ControlElement): Float =
+        if (el is ControlElement.Stick) el.activeHeight() else el.height
+
     fun toPixelBounds(el: ControlElement, surfaceWidth: Float, surfaceHeight: Float): PixelBounds {
         val unit = layoutUnit(surfaceWidth, surfaceHeight)
         val cx = el.cx * surfaceWidth
         val cy = el.cy * surfaceHeight
-        val hw = el.width * unit * 0.5f
-        val hh = el.height * unit * 0.5f
+        val hw = effectiveWidth(el) * unit * 0.5f
+        val hh = effectiveHeight(el) * unit * 0.5f
         return PixelBounds(cx - hw, cy - hh, cx + hw, cy + hh)
     }
 
@@ -407,8 +413,63 @@ object EditorGeometry {
             val b = boundsList[idx]
             val newCx = ((b.cx + dx) / surfaceWidth).coerceIn(0f, 1f)
             val newCy = ((b.cy + dy) / surfaceHeight).coerceIn(0f, 1f)
-            withGeometry(el, cx = newCx, cy = newCy, width = el.width, height = el.height)
+            withGeometry(el, cx = newCx, cy = newCy, width = effectiveWidth(el), height = effectiveHeight(el))
         }
+    }
+
+    /**
+     * Losslessly switches a Stick between FIXED (Locked) and DYNAMIC modes while preserving
+     * fixed diameter (width/height), dynamic spawn zone (areaWidth/areaHeight), throwRadius,
+     * anchorMode, and deadzone independently.
+     */
+    fun toggleStickMode(
+        stick: ControlElement.Stick,
+        surfaceWidth: Float,
+        surfaceHeight: Float
+    ): ControlElement.Stick {
+        val unit = layoutUnit(surfaceWidth, surfaceHeight)
+        val toggled = if (stick.mode == StickMode.FIXED) {
+            val zoneW = stick.areaWidth ?: maxOf(ControlElement.Stick.DEFAULT_DYNAMIC_AREA_W, stick.width * 1.4f)
+            val zoneH = stick.areaHeight ?: maxOf(ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H, stick.height * 1.6f)
+            stick.copy(
+                mode = StickMode.DYNAMIC,
+                areaWidth = zoneW,
+                areaHeight = zoneH
+            )
+        } else {
+            // Legacy dynamic stick loaded without areaWidth/areaHeight: preserve its zone size before switching
+            val savedAreaW = stick.areaWidth ?: stick.width
+            val savedAreaH = stick.areaHeight ?: stick.height
+            val fixedDim = if (stick.areaWidth == null && stick.width != stick.height) {
+                (stick.throwRadius * 2f).coerceIn(0.18f, 0.30f)
+            } else {
+                stick.width
+            }
+            val fixedH = if (stick.areaHeight == null && stick.width != stick.height) fixedDim else stick.height
+            stick.copy(
+                mode = StickMode.FIXED,
+                width = fixedDim,
+                height = fixedH,
+                areaWidth = savedAreaW,
+                areaHeight = savedAreaH
+            )
+        }
+
+        // Clamp center cleanly inside viewport for the newly active footprint
+        val hw = toggled.activeWidth() * unit * 0.5f
+        val hh = toggled.activeHeight() * unit * 0.5f
+        val clampedCx = (toggled.cx * surfaceWidth).coerceIn(hw, (surfaceWidth - hw).coerceAtLeast(hw)) / surfaceWidth
+        val clampedCy = (toggled.cy * surfaceHeight).coerceIn(hh, (surfaceHeight - hh).coerceAtLeast(hh)) / surfaceHeight
+        return toggled.copy(cx = clampedCx, cy = clampedCy)
+    }
+
+    /**
+     * Advances a stick's deadzone through the stepped presets: 0% -> 8% -> 12% -> 18% -> 0%.
+     */
+    fun nextStickDeadzone(current: Float): Float {
+        val steps = ControlElement.Stick.DEADZONE_STEPS
+        val next = steps.firstOrNull { it > current + 0.005f }
+        return next ?: steps.first()
     }
 
     /**
@@ -524,7 +585,11 @@ object EditorGeometry {
         width: Float,
         height: Float
     ): ControlElement = when (el) {
-        is ControlElement.Stick -> el.copy(cx = cx, cy = cy, width = width, height = height)
+        is ControlElement.Stick -> if (el.mode == StickMode.DYNAMIC) {
+            el.copy(cx = cx, cy = cy, areaWidth = width, areaHeight = height)
+        } else {
+            el.copy(cx = cx, cy = cy, width = width, height = height)
+        }
         is ControlElement.Dpad -> el.copy(cx = cx, cy = cy, width = width, height = height)
         is ControlElement.DpadButton -> el.copy(cx = cx, cy = cy, width = width, height = height)
         is ControlElement.Button -> el.copy(cx = cx, cy = cy, width = width, height = height)
@@ -536,10 +601,30 @@ object EditorGeometry {
     fun createSingleControl(kind: String): ControlElement {
         val uid = UUID.randomUUID().toString().take(8)
         return when (kind) {
-            "ls_fixed" -> ControlElement.Stick("ls_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.LEFT, StickMode.FIXED, 0.12f)
-            "ls_dynamic" -> ControlElement.Stick("lsd_$uid", 0.5f, 0.5f, 0.36f, 0.42f, StickSide.LEFT, StickMode.DYNAMIC, 0.12f)
-            "rs_fixed" -> ControlElement.Stick("rs_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.RIGHT, StickMode.FIXED, 0.12f)
-            "rs_dynamic" -> ControlElement.Stick("rsd_$uid", 0.5f, 0.5f, 0.36f, 0.42f, StickSide.RIGHT, StickMode.DYNAMIC, 0.12f)
+            "ls_fixed" -> ControlElement.Stick(
+                "ls_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.LEFT, StickMode.FIXED,
+                throwRadius = 0.12f,
+                areaWidth = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_W,
+                areaHeight = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H
+            )
+            "ls_dynamic" -> ControlElement.Stick(
+                "lsd_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.LEFT, StickMode.DYNAMIC,
+                throwRadius = 0.12f,
+                areaWidth = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_W,
+                areaHeight = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H
+            )
+            "rs_fixed" -> ControlElement.Stick(
+                "rs_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.RIGHT, StickMode.FIXED,
+                throwRadius = 0.12f,
+                areaWidth = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_W,
+                areaHeight = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H
+            )
+            "rs_dynamic" -> ControlElement.Stick(
+                "rsd_$uid", 0.5f, 0.5f, 0.24f, 0.24f, StickSide.RIGHT, StickMode.DYNAMIC,
+                throwRadius = 0.12f,
+                areaWidth = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_W,
+                areaHeight = ControlElement.Stick.DEFAULT_DYNAMIC_AREA_H
+            )
             "dpad_cross" -> ControlElement.Dpad("dpad_$uid", 0.5f, 0.5f, 0.24f, 0.24f)
             "lt_digital" -> ControlElement.Trigger("lt_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.LEFT, "LT", TriggerMode.DIGITAL)
             "lt_prog" -> ControlElement.Trigger("ltp_$uid", 0.5f, 0.5f, 0.18f, 0.11f, TriggerSide.LEFT, "LT", TriggerMode.PROGRESSIVE)
