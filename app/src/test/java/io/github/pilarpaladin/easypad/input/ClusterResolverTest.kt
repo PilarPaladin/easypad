@@ -11,9 +11,9 @@ import org.junit.Test
 class ClusterResolverTest {
     @Test
     fun containmentBeatsMidpointForLargerHomeButtonInPresetCenterCluster() {
-        val center = BuiltInPresets.XBOX.controls
-            .filterIsInstance<ControlElement.Cluster>()
-            .first { it.id == "center_cluster" }
+        val center = io.github.pilarpaladin.easypad.ui.editor.EditorGeometry
+            .createGroupControls("center_quad", asCluster = true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
 
         val w = 300f
         val h = 220f

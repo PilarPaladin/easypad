@@ -161,9 +161,9 @@ class TouchRouterTest {
         val face = io.github.pilarpaladin.easypad.model.BuiltInPresets.XBOX.controls
             .filterIsInstance<ControlElement.Cluster>()
             .first { it.id == "face_cluster" }
-        val center = io.github.pilarpaladin.easypad.model.BuiltInPresets.XBOX.controls
-            .filterIsInstance<ControlElement.Cluster>()
-            .first { it.id == "center_cluster" }
+        val center = io.github.pilarpaladin.easypad.ui.editor.EditorGeometry
+            .createGroupControls("center_quad", asCluster = true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
 
         val rcFace = ResolvedControl(face, cx = 800f, cy = 400f, width = 320f, height = 320f)
         val rcCenter = ResolvedControl(center, cx = 400f, cy = 200f, width = 300f, height = 220f)

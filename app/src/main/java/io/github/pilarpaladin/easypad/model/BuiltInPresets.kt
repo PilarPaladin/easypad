@@ -25,32 +25,53 @@ object BuiltInPresets {
     )
 
     /**
-     * 4-button center cluster:
-     * - Noticeably larger Home/Guide button (relRadius = 0.26 vs 0.17 for neighbors, ~1.53x larger)
-     * - Back/View/- on the left, Start/Menu/+ on the right
-     * - Share (Bit 15 / Button 16) centered directly underneath Home/Guide
+     * Separate, independently movable/resizable top-centre controls (not grouped in a cluster).
      */
-    private fun centerCluster(
+    private fun xboxCenterButtons(
         backLabel: String,
         guideLabel: String,
         startLabel: String,
-        shareLabel: String = "Share",
-        cx: Float = 0.50f,
-        cy: Float = 0.32f,
-        width: Float = 0.30f,
-        height: Float = 0.22f
-    ) = ControlElement.Cluster(
-        id = "center_cluster",
-        cx = cx,
-        cy = cy,
-        width = width,
-        height = height,
-        members = listOf(
-            ClusterMember(GamepadButton.BACK, backLabel, -0.36f, -0.14f, 0.17f),
-            ClusterMember(GamepadButton.GUIDE, guideLabel, 0f, -0.14f, 0.26f),
-            ClusterMember(GamepadButton.START, startLabel, 0.36f, -0.14f, 0.17f),
-            ClusterMember(GamepadButton.SHARE, shareLabel, 0f, 0.32f, 0.17f)
-        )
+        shareLabel: String = "Share"
+    ): List<ControlElement> = listOf(
+        ControlElement.Button("guide", 0.50f, 0.23f, 0.115f, 0.115f, GamepadButton.GUIDE, guideLabel),
+        ControlElement.Button("back", 0.42f, 0.34f, 0.085f, 0.085f, GamepadButton.BACK, backLabel),
+        ControlElement.Button("start", 0.58f, 0.34f, 0.085f, 0.085f, GamepadButton.START, startLabel),
+        ControlElement.Button("share", 0.50f, 0.42f, 0.082f, 0.082f, GamepadButton.SHARE, shareLabel)
+    )
+
+    private fun psCenterButtons(): List<ControlElement> = listOf(
+        ControlElement.Button("back", 0.37f, 0.24f, 0.082f, 0.082f, GamepadButton.BACK, "Create"),
+        ControlElement.Button("start", 0.63f, 0.24f, 0.082f, 0.082f, GamepadButton.START, "Options"),
+        ControlElement.Button("guide", 0.50f, 0.56f, 0.115f, 0.115f, GamepadButton.GUIDE, "PS"),
+        ControlElement.Button("share", 0.50f, 0.72f, 0.080f, 0.080f, GamepadButton.SHARE, "Share")
+    )
+
+    private fun switchCenterButtons(shareLabel: String = "Cap"): List<ControlElement> = listOf(
+        ControlElement.Button("back", 0.42f, 0.25f, 0.082f, 0.082f, GamepadButton.BACK, "−"),
+        ControlElement.Button("start", 0.58f, 0.25f, 0.082f, 0.082f, GamepadButton.START, "+"),
+        ControlElement.Button("share", 0.435f, 0.39f, 0.082f, 0.082f, GamepadButton.SHARE, shareLabel),
+        ControlElement.Button("guide", 0.565f, 0.39f, 0.102f, 0.102f, GamepadButton.GUIDE, "Home")
+    )
+
+    private fun steamDeckCenterButtons(): List<ControlElement> = listOf(
+        ControlElement.Button("back", 0.415f, 0.23f, 0.082f, 0.082f, GamepadButton.BACK, "View"),
+        ControlElement.Button("start", 0.585f, 0.23f, 0.082f, 0.082f, GamepadButton.START, "Menu"),
+        ControlElement.Button("guide", 0.435f, 0.37f, 0.105f, 0.105f, GamepadButton.GUIDE, "Steam"),
+        ControlElement.Button("share", 0.565f, 0.37f, 0.084f, 0.084f, GamepadButton.SHARE, "•••")
+    )
+
+    private fun wiiUCenterButtons(): List<ControlElement> = listOf(
+        ControlElement.Button("back", 0.415f, 0.30f, 0.082f, 0.082f, GamepadButton.BACK, "−"),
+        ControlElement.Button("guide", 0.50f, 0.28f, 0.105f, 0.105f, GamepadButton.GUIDE, "Home"),
+        ControlElement.Button("start", 0.585f, 0.30f, 0.082f, 0.082f, GamepadButton.START, "+"),
+        ControlElement.Button("share", 0.50f, 0.42f, 0.080f, 0.080f, GamepadButton.SHARE, "Share")
+    )
+
+    private fun gameCubeCenterButtons(): List<ControlElement> = listOf(
+        ControlElement.Button("back", 0.415f, 0.31f, 0.080f, 0.080f, GamepadButton.BACK, "Back"),
+        ControlElement.Button("start", 0.50f, 0.31f, 0.102f, 0.102f, GamepadButton.START, "Start"),
+        ControlElement.Button("guide", 0.585f, 0.31f, 0.095f, 0.095f, GamepadButton.GUIDE, "Home"),
+        ControlElement.Button("share", 0.50f, 0.44f, 0.080f, 0.080f, GamepadButton.SHARE, "Share")
     )
 
     private fun buildStandardControls(
@@ -59,7 +80,7 @@ object BuiltInPresets {
         l1Label: String,
         r1Label: String,
         symmetricalSticks: Boolean,
-        centerCluster: ControlElement.Cluster,
+        centerControls: List<ControlElement>,
         faceCluster: ControlElement.Cluster
     ): List<ControlElement> {
         val leftStick = if (symmetricalSticks) {
@@ -91,10 +112,8 @@ object BuiltInPresets {
             dpad,
             rightStick,
             ControlElement.Button("l3", 0.11f, 0.83f, 0.105f, 0.105f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3"),
-            centerCluster,
-            faceCluster
-        )
+            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3")
+        ) + centerControls + listOf(faceCluster)
     }
 
     /** Clean neutral shapes layout for distraction-free custom theming. */
@@ -113,7 +132,7 @@ object BuiltInPresets {
             l1Label = "L1",
             r1Label = "R1",
             symmetricalSticks = false,
-            centerCluster = centerCluster(backLabel = "Back", guideLabel = "Home", startLabel = "Start"),
+            centerControls = xboxCenterButtons(backLabel = "Back", guideLabel = "Home", startLabel = "Start"),
             faceCluster = faceCluster(south = "A", east = "B", north = "Y", west = "X")
         )
     )
@@ -133,7 +152,7 @@ object BuiltInPresets {
             l1Label = "LB",
             r1Label = "RB",
             symmetricalSticks = false,
-            centerCluster = centerCluster(backLabel = "View", guideLabel = "Home", startLabel = "Menu"),
+            centerControls = xboxCenterButtons(backLabel = "View", guideLabel = "Home", startLabel = "Menu"),
             faceCluster = faceCluster(south = "A", east = "B", north = "Y", west = "X")
         )
     )
@@ -153,7 +172,7 @@ object BuiltInPresets {
             l1Label = "L1",
             r1Label = "R1",
             symmetricalSticks = true,
-            centerCluster = centerCluster(backLabel = "Create", guideLabel = "PS", startLabel = "Options"),
+            centerControls = psCenterButtons(),
             faceCluster = faceCluster(south = "✕", east = "○", north = "△", west = "□")
         )
     )
@@ -173,7 +192,7 @@ object BuiltInPresets {
             l1Label = "L",
             r1Label = "R",
             symmetricalSticks = false,
-            centerCluster = centerCluster(backLabel = "−", guideLabel = "Home", startLabel = "+", shareLabel = "Cap"),
+            centerControls = switchCenterButtons(shareLabel = "Cap"),
             faceCluster = faceCluster(south = "B", east = "A", north = "X", west = "Y")
         )
     )
@@ -196,7 +215,7 @@ object BuiltInPresets {
             l1Label = "L",
             r1Label = "R",
             symmetricalSticks = false,
-            centerCluster = centerCluster(backLabel = "−", guideLabel = "Home", startLabel = "+", shareLabel = "C"),
+            centerControls = switchCenterButtons(shareLabel = "C"),
             faceCluster = faceCluster(south = "B", east = "A", north = "X", west = "Y")
         )
     )
@@ -220,8 +239,8 @@ object BuiltInPresets {
             ControlElement.Stick("ls", 0.275f, 0.54f, 0.22f, 0.22f, StickSide.LEFT, throwRadius = 0.12f),
             ControlElement.Stick("rs", 0.725f, 0.54f, 0.22f, 0.22f, StickSide.RIGHT, throwRadius = 0.12f),
             ControlElement.Button("l3", 0.275f, 0.80f, 0.105f, 0.105f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.725f, 0.80f, 0.105f, 0.105f, GamepadButton.R3, "R3"),
-            centerCluster(backLabel = "View", guideLabel = "Steam", startLabel = "Menu", shareLabel = "•••", cx = 0.50f, cy = 0.30f, width = 0.28f, height = 0.20f),
+            ControlElement.Button("r3", 0.725f, 0.80f, 0.105f, 0.105f, GamepadButton.R3, "R3")
+        ) + steamDeckCenterButtons() + listOf(
             faceCluster(south = "A", east = "B", north = "Y", west = "X", cx = 0.885f, cy = 0.51f, size = 0.29f)
         )
     )
@@ -245,8 +264,8 @@ object BuiltInPresets {
             ControlElement.Stick("rs", 0.835f, 0.47f, 0.24f, 0.24f, StickSide.RIGHT, throwRadius = 0.125f),
             ControlElement.Dpad("dpad", 0.315f, 0.76f, 0.22f, 0.22f),
             ControlElement.Button("l3", 0.11f, 0.83f, 0.105f, 0.105f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3"),
-            centerCluster(backLabel = "−", guideLabel = "Home", startLabel = "+", cx = 0.50f, cy = 0.32f, width = 0.29f, height = 0.21f),
+            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3")
+        ) + wiiUCenterButtons() + listOf(
             faceCluster(south = "B", east = "A", north = "X", west = "Y", cx = 0.685f, cy = 0.76f, size = 0.31f)
         )
     )
@@ -270,8 +289,8 @@ object BuiltInPresets {
             ControlElement.Dpad("dpad", 0.325f, 0.78f, 0.21f, 0.21f),
             ControlElement.Stick("rs", 0.675f, 0.78f, 0.21f, 0.21f, StickSide.RIGHT, throwRadius = 0.115f),
             ControlElement.Button("l3", 0.11f, 0.83f, 0.105f, 0.105f, GamepadButton.L3, "L3"),
-            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3"),
-            centerCluster(backLabel = "Back", guideLabel = "Home", startLabel = "Start", shareLabel = "Share"),
+            ControlElement.Button("r3", 0.89f, 0.83f, 0.105f, 0.105f, GamepadButton.R3, "R3")
+        ) + gameCubeCenterButtons() + listOf(
             ControlElement.Cluster(
                 id = "face_cluster",
                 cx = 0.84f,

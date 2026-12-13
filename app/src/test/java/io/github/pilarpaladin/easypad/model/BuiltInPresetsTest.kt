@@ -152,20 +152,25 @@ class BuiltInPresetsTest {
     }
 
     @Test
-    fun centerClusterHasLargerHomeAndShareUnderneath() {
+    fun centerButtonsAreSeparateIndependentControlsWhileFaceDiamondRemainsClustered() {
+        val centerButtons = setOf(
+            GamepadButton.BACK,
+            GamepadButton.GUIDE,
+            GamepadButton.START,
+            GamepadButton.SHARE
+        )
         for (preset in BuiltInPresets.ALL) {
-            val center = preset.controls.filterIsInstance<ControlElement.Cluster>()
-                .first { it.id == "center_cluster" }
-            val guide = center.members.first { it.button == GamepadButton.GUIDE }
-            val back = center.members.first { it.button == GamepadButton.BACK }
-            val start = center.members.first { it.button == GamepadButton.START }
-            val share = center.members.first { it.button == GamepadButton.SHARE }
+            val clusters = preset.controls.filterIsInstance<ControlElement.Cluster>()
+            assertEquals("Only face_cluster should be clustered in ${preset.name}", listOf("face_cluster"), clusters.map { it.id })
 
-            assertTrue("Home must be noticeably larger than Back", guide.relRadius >= back.relRadius * 1.4f)
-            assertTrue("Home must be noticeably larger than Start", guide.relRadius >= start.relRadius * 1.4f)
-            assertTrue("Home must be noticeably larger than Share", guide.relRadius >= share.relRadius * 1.4f)
-            assertEquals("Share must be horizontally centered under Home", guide.relX, share.relX, 0.001f)
-            assertTrue("Share must sit below Home", share.relY > guide.relY)
+            val standaloneButtons = preset.controls.filterIsInstance<ControlElement.Button>()
+            for (btn in centerButtons) {
+                val control = standaloneButtons.firstOrNull { it.button == btn }
+                assertTrue("${preset.name} must expose $btn as an independent Button control", control != null)
+            }
+            val back = standaloneButtons.first { it.button == GamepadButton.BACK }
+            val start = standaloneButtons.first { it.button == GamepadButton.START }
+            assertTrue("${preset.name}: Back must sit left of Start", back.cx < start.cx)
         }
     }
 
