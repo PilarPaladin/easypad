@@ -11,7 +11,10 @@ import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -80,6 +83,17 @@ class MainActivity : ComponentActivity() {
 
     private val volumeKeyMapper = VolumeKeyMapper()
     private val hardwareInputBridge = HardwareInputBridge()
+    private val volumeReleaseHandler = Handler(Looper.getMainLooper())
+    private val releaseVolUpRunnable = Runnable {
+        if (volumeKeyMapper.completeDeferredRelease(KeyEvent.KEYCODE_VOLUME_UP, volumeButtonConfig)) {
+            hardwareInputBridge.setMask(volumeKeyMapper.packedMask, SystemClock.uptimeMillis(), false)
+        }
+    }
+    private val releaseVolDownRunnable = Runnable {
+        if (volumeKeyMapper.completeDeferredRelease(KeyEvent.KEYCODE_VOLUME_DOWN, volumeButtonConfig)) {
+            hardwareInputBridge.setMask(volumeKeyMapper.packedMask, SystemClock.uptimeMillis(), false)
+        }
+    }
 
     private lateinit var hapticsEngine: LocalHapticsEngine
     private lateinit var gyroController: GyroSensorController
@@ -525,6 +539,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearVolumeKeys() {
+        volumeReleaseHandler.removeCallbacks(releaseVolUpRunnable)
+        volumeReleaseHandler.removeCallbacks(releaseVolDownRunnable)
         volumeKeyMapper.clear()
         hardwareInputBridge.setMask(0, 0L, false)
     }
@@ -533,19 +549,34 @@ class MainActivity : ComponentActivity() {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
             val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && editingLayout == null
+            val releaseRunnable = if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                releaseVolUpRunnable
+            } else {
+                releaseVolDownRunnable
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                volumeReleaseHandler.removeCallbacks(releaseRunnable)
+            }
+            val nowMs = SystemClock.uptimeMillis()
             val consumed = volumeKeyMapper.handleKeyEvent(
                 keyCode = code,
                 action = event.action,
                 repeatCount = event.repeatCount,
                 config = volumeButtonConfig,
-                isGameplayActive = gameplayActive
+                isGameplayActive = gameplayActive,
+                nowUptimeMs = nowMs
             )
             if (volumeKeyMapper.lastStateChanged) {
                 hardwareInputBridge.setMask(
                     mask = volumeKeyMapper.packedMask,
-                    eventTimeMs = event.eventTime,
+                    eventTimeMs = nowMs,
                     isPressEdge = volumeKeyMapper.lastEdgeWasPress
                 )
+            }
+            val delayMs = volumeKeyMapper.pendingReleaseDelayMs
+            if (delayMs > 0L) {
+                volumeReleaseHandler.removeCallbacks(releaseRunnable)
+                volumeReleaseHandler.postDelayed(releaseRunnable, delayMs)
             }
             if (consumed) return true
         }

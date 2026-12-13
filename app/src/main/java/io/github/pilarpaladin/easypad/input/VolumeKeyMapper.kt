@@ -48,9 +48,21 @@ class VolumeKeyMapper {
         private set
     var lastEdgeWasPress: Boolean = false
         private set
+    var pendingReleaseDelayMs: Long = 0L
+        private set
+
+    private var volUpDispatchedAtMs: Long = 0L
+    private var volDownDispatchedAtMs: Long = 0L
+    private var volUpDeferredRelease: Boolean = false
+    private var volDownDeferredRelease: Boolean = false
 
     /**
      * Handles a hardware key event.
+     *
+     * Pass [nowUptimeMs] (from `SystemClock.uptimeMillis()`) so OS-buffered quick-tap bursts
+     * (where Android's PhoneWindowManager delivers `ACTION_DOWN` and `ACTION_UP` < 1 ms apart
+     * after its screenshot/accessibility chord window) hold the press for [MIN_TAP_HOLD_MS]
+     * instead of overwriting `HidSendThread`'s pending state back to neutral before transmission.
      *
      * @return `true` if the key event was intercepted and consumed (suppressing Android's system
      * volume OSD), or `false` if it should pass through to `super.dispatchKeyEvent(event)`.
@@ -60,10 +72,12 @@ class VolumeKeyMapper {
         action: Int,
         repeatCount: Int,
         config: VolumeButtonConfig,
-        isGameplayActive: Boolean
+        isGameplayActive: Boolean,
+        nowUptimeMs: Long = 0L
     ): Boolean {
         lastStateChanged = false
         lastEdgeWasPress = false
+        pendingReleaseDelayMs = 0L
 
         val isVolUp = keyCode == KEYCODE_VOLUME_UP
         val isVolDown = keyCode == KEYCODE_VOLUME_DOWN
@@ -90,8 +104,12 @@ class VolumeKeyMapper {
                 }
                 if (isVolUp) {
                     volumeUpPressed = true
+                    volUpDeferredRelease = false
+                    volUpDispatchedAtMs = nowUptimeMs
                 } else {
                     volumeDownPressed = true
+                    volDownDeferredRelease = false
+                    volDownDispatchedAtMs = nowUptimeMs
                 }
                 val newMask = computePackedMask(config)
                 if (newMask != packedMask) {
@@ -102,10 +120,29 @@ class VolumeKeyMapper {
                 return true
             }
             ACTION_UP -> {
+                val wasPressed = if (isVolUp) volumeUpPressed else volumeDownPressed
+                val downAtMs = if (isVolUp) volUpDispatchedAtMs else volDownDispatchedAtMs
+                val elapsedMs = if (nowUptimeMs > 0L && downAtMs > 0L) {
+                    (nowUptimeMs - downAtMs).coerceAtLeast(0L)
+                } else {
+                    MIN_TAP_HOLD_MS
+                }
+                if (wasPressed && elapsedMs < MIN_TAP_HOLD_MS) {
+                    // Defer release briefly so HidSendThread and 60 Hz hosts reliably see quick taps
+                    if (isVolUp) {
+                        volUpDeferredRelease = true
+                    } else {
+                        volDownDeferredRelease = true
+                    }
+                    pendingReleaseDelayMs = MIN_TAP_HOLD_MS - elapsedMs
+                    return true
+                }
                 if (isVolUp) {
                     volumeUpPressed = false
+                    volUpDeferredRelease = false
                 } else {
                     volumeDownPressed = false
+                    volDownDeferredRelease = false
                 }
                 val newMask = computePackedMask(config)
                 if (newMask != packedMask) {
@@ -120,6 +157,39 @@ class VolumeKeyMapper {
     }
 
     /**
+     * Completes a previously deferred minimum-tap release for [keyCode].
+     * No-ops safely if the key was pressed again or cleared before the timer fired.
+     *
+     * @return `true` if [packedMask] changed and should be pushed to the bridge.
+     */
+    fun completeDeferredRelease(keyCode: Int, config: VolumeButtonConfig): Boolean {
+        lastStateChanged = false
+        lastEdgeWasPress = false
+        pendingReleaseDelayMs = 0L
+
+        when (keyCode) {
+            KEYCODE_VOLUME_UP -> {
+                if (!volUpDeferredRelease) return false
+                volUpDeferredRelease = false
+                volumeUpPressed = false
+            }
+            KEYCODE_VOLUME_DOWN -> {
+                if (!volDownDeferredRelease) return false
+                volDownDeferredRelease = false
+                volumeDownPressed = false
+            }
+            else -> return false
+        }
+
+        val newMask = computePackedMask(config)
+        if (newMask != packedMask) {
+            packedMask = newMask
+            lastStateChanged = true
+        }
+        return lastStateChanged
+    }
+
+    /**
      * Releases all active hardware-mapped volume keys immediately (safe on pause, overlay open,
      * config change, or Bluetooth disconnect).
      *
@@ -129,6 +199,11 @@ class VolumeKeyMapper {
         val hadMask = packedMask != 0
         volumeUpPressed = false
         volumeDownPressed = false
+        volUpDeferredRelease = false
+        volDownDeferredRelease = false
+        volUpDispatchedAtMs = 0L
+        volDownDispatchedAtMs = 0L
+        pendingReleaseDelayMs = 0L
         packedMask = 0
         lastStateChanged = hadMask
         lastEdgeWasPress = false
@@ -152,6 +227,12 @@ class VolumeKeyMapper {
         const val KEYCODE_VOLUME_DOWN = 25
         const val ACTION_DOWN = 0
         const val ACTION_UP = 1
+
+        /**
+         * Minimum press duration (ms) for hardware volume keys so OS-buffered quick-tap bursts
+         * (DOWN + UP arriving < 1 ms apart) are reliably sent over Bluetooth HID and seen by 60 Hz hosts.
+         */
+        const val MIN_TAP_HOLD_MS = 40L
 
         const val BUTTON_BITS_MASK = 0xFFFF
         const val LEFT_TRIGGER_FLAG = 1 shl 16

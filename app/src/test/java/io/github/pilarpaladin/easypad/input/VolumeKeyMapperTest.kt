@@ -239,4 +239,55 @@ class VolumeKeyMapperTest {
         assertEquals(VolumeButtonTarget.L1, swapped.volumeDownTarget)
         assertEquals("RT / LB", swapped.summaryLabel())
     }
+
+    @Test
+    fun bufferedQuickTapBurstHoldsForMinimumTapDurationThenReleasesCleanly() {
+        val mapper = VolumeKeyMapper()
+        val config = VolumeButtonConfig(
+            enabled = true,
+            volumeUpTarget = VolumeButtonTarget.L1,
+            volumeDownTarget = VolumeButtonTarget.R2
+        )
+
+        // Simulate Android chord-buffer flushing DOWN and UP 1 ms apart at t=1000..1001
+        assertTrue(mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_UP, VolumeKeyMapper.ACTION_DOWN, 0, config, true, nowUptimeMs = 1000L))
+        assertTrue(mapper.lastStateChanged)
+        assertTrue(VolumeKeyMapper.isButtonPressed(mapper.packedMask, GamepadButton.L1))
+
+        assertTrue(mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_UP, VolumeKeyMapper.ACTION_UP, 0, config, true, nowUptimeMs = 1001L))
+        // Must remain pressed and request deferred release for remaining MIN_TAP_HOLD_MS - 1
+        assertFalse(mapper.lastStateChanged)
+        assertEquals(VolumeKeyMapper.MIN_TAP_HOLD_MS - 1L, mapper.pendingReleaseDelayMs)
+        assertTrue(VolumeKeyMapper.isButtonPressed(mapper.packedMask, GamepadButton.L1))
+
+        // Completing the deferred release clears L1 cleanly
+        assertTrue(mapper.completeDeferredRelease(VolumeKeyMapper.KEYCODE_VOLUME_UP, config))
+        assertEquals(0, mapper.packedMask)
+
+        // Normal long hold (>= MIN_TAP_HOLD_MS) releases immediately with 0 deferred delay
+        assertTrue(mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_DOWN, VolumeKeyMapper.ACTION_DOWN, 0, config, true, nowUptimeMs = 2000L))
+        assertTrue(mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_DOWN, VolumeKeyMapper.ACTION_UP, 0, config, true, nowUptimeMs = 2120L))
+        assertEquals(0L, mapper.pendingReleaseDelayMs)
+        assertTrue(mapper.lastStateChanged)
+        assertEquals(0, mapper.packedMask)
+    }
+
+    @Test
+    fun repressBeforeDeferredTimerCancelsStaleRelease() {
+        val mapper = VolumeKeyMapper()
+        val config = VolumeButtonConfig(
+            enabled = true,
+            volumeUpTarget = VolumeButtonTarget.SOUTH,
+            volumeDownTarget = VolumeButtonTarget.NONE
+        )
+
+        mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_UP, VolumeKeyMapper.ACTION_DOWN, 0, config, true, nowUptimeMs = 5000L)
+        mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_UP, VolumeKeyMapper.ACTION_UP, 0, config, true, nowUptimeMs = 5002L)
+        assertTrue(mapper.pendingReleaseDelayMs > 0L)
+
+        // User presses Volume Up again before deferred release fires -> clears deferred flag
+        mapper.handleKeyEvent(VolumeKeyMapper.KEYCODE_VOLUME_UP, VolumeKeyMapper.ACTION_DOWN, 0, config, true, nowUptimeMs = 5020L)
+        assertFalse(mapper.completeDeferredRelease(VolumeKeyMapper.KEYCODE_VOLUME_UP, config))
+        assertTrue(VolumeKeyMapper.isButtonPressed(mapper.packedMask, GamepadButton.SOUTH))
+    }
 }
