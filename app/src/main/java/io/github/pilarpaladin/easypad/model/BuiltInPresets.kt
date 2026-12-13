@@ -11,8 +11,9 @@ object BuiltInPresets {
             members = listOf(
                 ClusterMember(GamepadButton.SOUTH, south, 0f, 0.32f, 0.17f),
                 ClusterMember(GamepadButton.EAST, east, 0.32f, 0f, 0.17f),
-                ClusterMember(GamepadButton.NORTH, north, 0f, -0.32f, 0.17f),
-                ClusterMember(GamepadButton.WEST, west, -0.32f, 0f, 0.17f)
+                // Linux/Android HID aliases: Bit 4 (WEST / BTN_Y) = top, Bit 3 (NORTH / BTN_X) = left
+                ClusterMember(GamepadButton.WEST, north, 0f, -0.32f, 0.17f),
+                ClusterMember(GamepadButton.NORTH, west, -0.32f, 0f, 0.17f)
             )
         )
 

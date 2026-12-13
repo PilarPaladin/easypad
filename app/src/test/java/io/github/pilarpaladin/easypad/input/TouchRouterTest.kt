@@ -77,8 +77,8 @@ class TouchRouterTest {
                 members = listOf(
                     ClusterMember(GamepadButton.SOUTH, "A", 0f, 0.32f, 0.17f),
                     ClusterMember(GamepadButton.EAST, "B", 0.32f, 0f, 0.17f),
-                    ClusterMember(GamepadButton.NORTH, "Y", 0f, -0.32f, 0.17f),
-                    ClusterMember(GamepadButton.WEST, "X", -0.32f, 0f, 0.17f)
+                    ClusterMember(GamepadButton.WEST, "Y", 0f, -0.32f, 0.17f),
+                    ClusterMember(GamepadButton.NORTH, "X", -0.32f, 0f, 0.17f)
                 )
             ),
             cx = 800f, cy = 300f, width = 200f, height = 200f
@@ -106,9 +106,9 @@ class TouchRouterTest {
         assertFalse(router.currentState.isPressed(GamepadButton.SOUTH))
         assertTrue(router.currentState.isPressed(GamepadButton.EAST))
 
-        // 5th finger chords Face North simultaneously on the same cluster
+        // 5th finger chords Face Top (Y / BTN_Y Bit 4) simultaneously on the same cluster
         router.onPointerDown(4, 800f, 236f)
         assertTrue(router.currentState.isPressed(GamepadButton.EAST))
-        assertTrue(router.currentState.isPressed(GamepadButton.NORTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.WEST))
     }
 }

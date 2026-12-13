@@ -305,7 +305,7 @@ class VectorGlyphDrawer {
             GamepadButton.EAST -> { // Circle
                 canvas.drawCircle(cx, cy, s, strokePaint)
             }
-            GamepadButton.NORTH -> { // Triangle
+            GamepadButton.WEST -> { // Triangle (BTN_Y, Bit 4, physical top)
                 path.reset()
                 path.moveTo(cx, cy - s * 1.05f)
                 path.lineTo(cx + s * 1.02f, cy + s * 0.85f)
@@ -313,7 +313,7 @@ class VectorGlyphDrawer {
                 path.close()
                 canvas.drawPath(path, strokePaint)
             }
-            GamepadButton.WEST -> { // Square
+            GamepadButton.NORTH -> { // Square (BTN_X, Bit 3, physical left)
                 rect.set(cx - s * 0.92f, cy - s * 0.92f, cx + s * 0.92f, cy + s * 0.92f)
                 canvas.drawRect(rect, strokePaint)
             }

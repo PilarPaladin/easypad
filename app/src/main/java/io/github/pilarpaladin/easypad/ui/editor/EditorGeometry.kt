@@ -500,8 +500,8 @@ object EditorGeometry {
             val standard = listOf(
                 GamepadButton.SOUTH to "A/South",
                 GamepadButton.EAST to "B/East",
-                GamepadButton.NORTH to "Y/North",
-                GamepadButton.WEST to "X/West",
+                GamepadButton.WEST to "Y/Top",
+                GamepadButton.NORTH to "X/Left",
                 GamepadButton.L1 to "L1",
                 GamepadButton.R1 to "R1",
                 GamepadButton.BACK to "Back",
@@ -549,8 +549,8 @@ object EditorGeometry {
             "r1" -> ControlElement.Button("r1_$uid", 0.5f, 0.5f, 0.18f, 0.10f, GamepadButton.R1, "R1")
             "south" -> ControlElement.Button("s_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.SOUTH, "A")
             "east" -> ControlElement.Button("e_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.EAST, "B")
-            "north" -> ControlElement.Button("n_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.NORTH, "Y")
-            "west" -> ControlElement.Button("w_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.WEST, "X")
+            "north" -> ControlElement.Button("n_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.WEST, "Y")
+            "west" -> ControlElement.Button("w_$uid", 0.5f, 0.5f, 0.12f, 0.12f, GamepadButton.NORTH, "X")
             "back" -> ControlElement.Button("bk_$uid", 0.5f, 0.5f, 0.10f, 0.10f, GamepadButton.BACK, "Back")
             "start" -> ControlElement.Button("st_$uid", 0.5f, 0.5f, 0.10f, 0.10f, GamepadButton.START, "Start")
             "guide" -> ControlElement.Button("gd_$uid", 0.5f, 0.5f, 0.14f, 0.14f, GamepadButton.GUIDE, "Home")
@@ -571,8 +571,8 @@ object EditorGeometry {
                     members = listOf(
                         ClusterMember(GamepadButton.SOUTH, "A", 0f, 0.32f, 0.17f),
                         ClusterMember(GamepadButton.EAST, "B", 0.32f, 0f, 0.17f),
-                        ClusterMember(GamepadButton.NORTH, "Y", 0f, -0.32f, 0.17f),
-                        ClusterMember(GamepadButton.WEST, "X", -0.32f, 0f, 0.17f)
+                        ClusterMember(GamepadButton.WEST, "Y", 0f, -0.32f, 0.17f),
+                        ClusterMember(GamepadButton.NORTH, "X", -0.32f, 0f, 0.17f)
                     )
                 )
                 if (asCluster) listOf(cluster) else ungroupCluster(listOf(cluster), 0, surfaceWidth, surfaceHeight)

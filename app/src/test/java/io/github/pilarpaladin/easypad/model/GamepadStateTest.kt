@@ -22,6 +22,10 @@ class GamepadStateTest {
 
     @Test
     fun buttonBitMaskSetsAndClearsPositionalSlotsIncludingL3R3Share() {
+        assertEquals(0, GamepadButton.SOUTH.bitIndex)
+        assertEquals(1, GamepadButton.EAST.bitIndex)
+        assertEquals(3, GamepadButton.NORTH.bitIndex) // Linux BTN_NORTH == BTN_X (physical left)
+        assertEquals(4, GamepadButton.WEST.bitIndex)  // Linux BTN_WEST  == BTN_Y (physical top)
         assertEquals(13, GamepadButton.L3.bitIndex)
         assertEquals(14, GamepadButton.R3.bitIndex)
         assertEquals(15, GamepadButton.SHARE.bitIndex)

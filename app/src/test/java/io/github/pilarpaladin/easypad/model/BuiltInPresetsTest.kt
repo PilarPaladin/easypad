@@ -91,4 +91,27 @@ class BuiltInPresetsTest {
             assertTrue("Share must sit below Home", share.relY > guide.relY)
         }
     }
+
+    @Test
+    fun faceButtonsAlignToLinuxAndroidHidBitAliases() {
+        fun checkFace(layout: GamepadLayout, expectedTopLabel: String, expectedLeftLabel: String) {
+            val face = layout.controls.filterIsInstance<ControlElement.Cluster>()
+                .first { it.id == "face_cluster" }
+            val top = face.members.minBy { it.relY }
+            val left = face.members.minBy { it.relX }
+            val bottom = face.members.maxBy { it.relY }
+            val right = face.members.maxBy { it.relX }
+
+            assertEquals("${layout.name} bottom must be Bit 0 (SOUTH/BTN_A)", 0, bottom.button.bitIndex)
+            assertEquals("${layout.name} right must be Bit 1 (EAST/BTN_B)", 1, right.button.bitIndex)
+            assertEquals("${layout.name} left ($expectedLeftLabel) must be Bit 3 (BTN_X)", expectedLeftLabel, left.label)
+            assertEquals("${layout.name} left must send Bit 3 (BTN_X)", 3, left.button.bitIndex)
+            assertEquals("${layout.name} top ($expectedTopLabel) must be Bit 4 (BTN_Y)", expectedTopLabel, top.label)
+            assertEquals("${layout.name} top must send Bit 4 (BTN_Y)", 4, top.button.bitIndex)
+        }
+
+        checkFace(BuiltInPresets.XBOX, expectedTopLabel = "Y", expectedLeftLabel = "X")
+        checkFace(BuiltInPresets.PLAYSTATION, expectedTopLabel = "△", expectedLeftLabel = "□")
+        checkFace(BuiltInPresets.NINTENDO, expectedTopLabel = "X", expectedLeftLabel = "Y")
+    }
 }

@@ -44,15 +44,19 @@ enum class HatDirection(val hidValue: Int) {
 }
 
 /**
- * Positional logical button slots aligned to Linux hid-input / Android evdev gamepad ordering.
+ * Logical button slots aligned to Linux hid-input / Android evdev HID Usage Page 0x09 ordering.
+ *
+ * Note on Linux `input-event-codes.h` aliases:
+ * - Bit 3 (`NORTH`) is `BTN_NORTH == BTN_X` (Android `KEYCODE_BUTTON_X`, physical left: Xbox X / PS Square / Nintendo Y).
+ * - Bit 4 (`WEST`) is `BTN_WEST == BTN_Y` (Android `KEYCODE_BUTTON_Y`, physical top: Xbox Y / PS Triangle / Nintendo X).
  */
 enum class GamepadButton(val bitIndex: Int) {
-    SOUTH(0),
-    EAST(1),
-    // Bit 2 unused (C)
-    NORTH(3),
-    WEST(4),
-    // Bit 5 unused (Z)
+    SOUTH(0),   // BTN_SOUTH / BTN_A (physical bottom)
+    EAST(1),    // BTN_EAST  / BTN_B (physical right)
+    // Bit 2 unused (BTN_C)
+    NORTH(3),   // BTN_NORTH / BTN_X (physical left: X / Square / Nintendo Y)
+    WEST(4),    // BTN_WEST  / BTN_Y (physical top:  Y / Triangle / Nintendo X)
+    // Bit 5 unused (BTN_Z)
     L1(6),
     R1(7),
     L2(8),

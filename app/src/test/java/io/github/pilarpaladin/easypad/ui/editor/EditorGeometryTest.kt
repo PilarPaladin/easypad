@@ -170,4 +170,23 @@ class EditorGeometryTest {
         assertTrue(edgeBounds.minOf { it.left } >= -0.5f)
         assertTrue(edgeBounds.minOf { it.top } >= -0.5f)
     }
+
+    @Test
+    fun editorFaceButtonFactoriesAlignToLinuxHidAliases() {
+        val topBtn = EditorGeometry.createSingleControl("north") as ControlElement.Button
+        val leftBtn = EditorGeometry.createSingleControl("west") as ControlElement.Button
+        assertEquals("Y", topBtn.label)
+        assertEquals(4, topBtn.button.bitIndex)
+        assertEquals("X", leftBtn.label)
+        assertEquals(3, leftBtn.button.bitIndex)
+
+        val diamond = EditorGeometry.createGroupControls("face_diamond", true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
+        val topMember = diamond.members.minBy { it.relY }
+        val leftMember = diamond.members.minBy { it.relX }
+        assertEquals("Y", topMember.label)
+        assertEquals(4, topMember.button.bitIndex)
+        assertEquals("X", leftMember.label)
+        assertEquals(3, leftMember.button.bitIndex)
+    }
 }
