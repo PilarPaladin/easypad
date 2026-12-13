@@ -130,6 +130,18 @@ private class GamepadView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 3.5f
     }
+    // Pre-allocated per-face-slot pressed paints (SOUTH=0, EAST=1, NORTH=2, WEST=3) for zero-alloc 120 Hz draws
+    private val faceSlotHasColor = BooleanArray(4)
+    private val faceIdleAccents = IntArray(4)
+    private val facePressedGlyphColors = IntArray(4)
+    private val facePressedFillPaints = Array(4) { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
+    private val facePressedStrokePaints = Array(4) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.8f
+        }
+    }
+    private val facePressedBitmapPaints = Array(4) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
     private val scratchRect = RectF()
     private val exclusionRects = listOf(Rect(), Rect())
 
@@ -195,6 +207,30 @@ private class GamepadView(context: Context) : View(context) {
             Color.blue(theme.pressedFillArgb)
         )
         pressedBitmapPaint.colorFilter = PorterDuffColorFilter(pressedTint, PorterDuff.Mode.SRC_ATOP)
+
+        // Pre-populate per-face-button classic pressed colour paints once per layout change (zero allocations in onDraw)
+        val pack = layout.effectiveArtPack()
+        val faceButtons = arrayOf(GamepadButton.SOUTH, GamepadButton.EAST, GamepadButton.NORTH, GamepadButton.WEST)
+        for (slot in 0..3) {
+            val spec = FaceButtonColors.resolveOrNull(pack, faceButtons[slot], layout.useIconicFaceColors)
+            if (spec != null) {
+                faceSlotHasColor[slot] = true
+                faceIdleAccents[slot] = spec.idleAccentArgb
+                facePressedGlyphColors[slot] = spec.pressedGlyphArgb
+                facePressedFillPaints[slot].color = spec.pressedFillArgb
+                facePressedStrokePaints[slot].color = spec.pressedStrokeArgb
+                facePressedBitmapPaints[slot].colorFilter =
+                    PorterDuffColorFilter(spec.pressedBitmapTintArgb, PorterDuff.Mode.SRC_ATOP)
+            } else {
+                faceSlotHasColor[slot] = false
+                facePressedBitmapPaints[slot].colorFilter = pressedBitmapPaint.colorFilter
+            }
+        }
+    }
+
+    private fun pressedBitmapPaintFor(button: GamepadButton): Paint {
+        val slot = FaceButtonColors.faceSlotIndex(button)
+        return if (slot in 0..3 && faceSlotHasColor[slot]) facePressedBitmapPaints[slot] else pressedBitmapPaint
     }
 
     override fun onDetachedFromWindow() {
@@ -562,7 +598,7 @@ private class GamepadView(context: Context) : View(context) {
             val artSpec = ArtAssetCache.resolveButtonArt(pack, el.button, layout.useIconicFaceColors, el.label)
             val bmp = artSpec?.let { artCache.getBitmap(it.resId) }
             if (artSpec != null && bmp != null) {
-                val paint = if (pressed) pressedBitmapPaint else bitmapPaint
+                val paint = if (pressed) pressedBitmapPaintFor(el.button) else bitmapPaint
                 if (el.resolvesAsRectangular()) {
                     scratchRect.set(rc.cx - rc.width * 0.5f, rc.cy - rc.height * 0.5f, rc.cx + rc.width * 0.5f, rc.cy + rc.height * 0.5f)
                     canvas.drawBitmap(bmp, null, scratchRect, paint)
@@ -589,22 +625,26 @@ private class GamepadView(context: Context) : View(context) {
             }
         }
 
-        val iconicAccent = if (layout.useIconicFaceColors) {
-            ArtAssetCache.iconicFaceAccentArgbOrNull(pack, el.button)
-        } else {
-            null
+        val faceSlot = FaceButtonColors.faceSlotIndex(el.button)
+        val hasClassicFaceColor = faceSlot in 0..3 && faceSlotHasColor[faceSlot]
+        val fill = when {
+            pressed && hasClassicFaceColor -> facePressedFillPaints[faceSlot]
+            pressed -> fillPressedPaint
+            else -> fillRestPaint
         }
-        val fill = if (pressed) fillPressedPaint else fillRestPaint
         val contentColor = when {
+            pressed && hasClassicFaceColor -> facePressedGlyphColors[faceSlot]
             pressed -> pressedLabelColor
-            iconicAccent != null -> iconicAccent
+            hasClassicFaceColor -> faceIdleAccents[faceSlot]
             else -> restLabelColor
         }
-        val activeStrokePaint = if (iconicAccent != null && !pressed) {
-            iconicStrokePaint.color = iconicAccent
-            iconicStrokePaint
-        } else {
-            strokePaint
+        val activeStrokePaint = when {
+            pressed && hasClassicFaceColor -> facePressedStrokePaints[faceSlot]
+            hasClassicFaceColor -> {
+                iconicStrokePaint.color = faceIdleAccents[faceSlot]
+                iconicStrokePaint
+            }
+            else -> strokePaint
         }
 
         if (el.resolvesAsRectangular()) {
@@ -792,7 +832,7 @@ private class GamepadView(context: Context) : View(context) {
                             } else {
                                 scratchRect.set(mx - mr, my - mr, mx + mr, my + mr)
                             }
-                            canvas.drawBitmap(bmp, null, scratchRect, if (pressed) pressedBitmapPaint else bitmapPaint)
+                            canvas.drawBitmap(bmp, null, scratchRect, if (pressed) pressedBitmapPaintFor(m.button) else bitmapPaint)
                             if (!artSpec.includesGlyph) {
                                 glyphDrawer.drawButtonGlyph(
                                     canvas, m.button, m.label, layout.glyphStyle,
@@ -804,27 +844,32 @@ private class GamepadView(context: Context) : View(context) {
                         }
                     }
 
-                    val iconicAccent = if (layout.useIconicFaceColors) {
-                        ArtAssetCache.iconicFaceAccentArgbOrNull(pack, m.button)
-                    } else {
-                        null
+                    val faceSlot = FaceButtonColors.faceSlotIndex(m.button)
+                    val hasClassicFaceColor = faceSlot in 0..3 && faceSlotHasColor[faceSlot]
+                    val fillPaint = when {
+                        pressed && hasClassicFaceColor -> facePressedFillPaints[faceSlot]
+                        pressed -> fillPressedPaint
+                        else -> fillRestPaint
                     }
                     val contentColor = when {
+                        pressed && hasClassicFaceColor -> facePressedGlyphColors[faceSlot]
                         pressed -> pressedLabelColor
-                        iconicAccent != null -> iconicAccent
+                        hasClassicFaceColor -> faceIdleAccents[faceSlot]
                         else -> restLabelColor
                     }
-                    val activeStrokePaint = if (iconicAccent != null && !pressed) {
-                        iconicStrokePaint.color = iconicAccent
-                        iconicStrokePaint
-                    } else {
-                        strokePaint
+                    val activeStrokePaint = when {
+                        pressed && hasClassicFaceColor -> facePressedStrokePaints[faceSlot]
+                        hasClassicFaceColor -> {
+                            iconicStrokePaint.color = faceIdleAccents[faceSlot]
+                            iconicStrokePaint
+                        }
+                        else -> strokePaint
                     }
 
                     if (isRect) {
                         scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                         val corner = minOf(mw, mh) * 0.35f
-                        canvas.drawRoundRect(scratchRect, corner, corner, if (pressed) fillPressedPaint else fillRestPaint)
+                        canvas.drawRoundRect(scratchRect, corner, corner, fillPaint)
                         canvas.drawRoundRect(scratchRect, corner, corner, activeStrokePaint)
                         glyphDrawer.drawButtonGlyph(
                             canvas, m.button, m.label, layout.glyphStyle,
@@ -832,7 +877,7 @@ private class GamepadView(context: Context) : View(context) {
                             contentColor, layout.theme.pressedFillArgb, pressed
                         )
                     } else {
-                        canvas.drawCircle(mx, my, mr, if (pressed) fillPressedPaint else fillRestPaint)
+                        canvas.drawCircle(mx, my, mr, fillPaint)
                         canvas.drawCircle(mx, my, mr, activeStrokePaint)
                         glyphDrawer.drawButtonGlyph(
                             canvas, m.button, m.label, layout.glyphStyle,

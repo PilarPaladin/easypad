@@ -190,28 +190,7 @@ class ArtAssetCache(private val context: Context) {
         fun iconicFaceAccentArgbOrNull(
             pack: ConsoleArtPack,
             button: GamepadButton
-        ): Int? = when (pack) {
-            ConsoleArtPack.XBOX -> when (button) {
-                GamepadButton.SOUTH -> 0xFF22C55E.toInt() // Green A
-                GamepadButton.EAST -> 0xFFEF4444.toInt()  // Red B
-                GamepadButton.NORTH -> 0xFF3B82F6.toInt() // Blue X (BTN_X Bit 3)
-                GamepadButton.WEST -> 0xFFFACC15.toInt()  // Yellow Y (BTN_Y Bit 4)
-                else -> null
-            }
-            ConsoleArtPack.PLAYSTATION -> when (button) {
-                GamepadButton.SOUTH -> 0xFF60A5FA.toInt() // Blue Cross
-                GamepadButton.EAST -> 0xFFF87171.toInt()  // Red Circle
-                GamepadButton.NORTH -> 0xFFF472B6.toInt() // Pink Square (BTN_X Bit 3)
-                GamepadButton.WEST -> 0xFF34D399.toInt()  // Green Triangle (BTN_Y Bit 4)
-                else -> null
-            }
-            ConsoleArtPack.GAMECUBE -> when (button) {
-                GamepadButton.SOUTH -> 0xFF00B887.toInt() // Emerald A
-                GamepadButton.EAST -> 0xFFE11D48.toInt()  // Crimson B
-                else -> null
-            }
-            else -> null
-        }
+        ): Int? = FaceButtonColors.idleAccentArgbOrNull(pack, button, useIconicFaceColors = true)
 
         private fun isDefaultButtonLabel(button: GamepadButton, label: String): Boolean = when (button) {
             GamepadButton.SOUTH -> label in setOf("A", "B", "✕", "X")
