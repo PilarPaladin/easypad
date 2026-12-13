@@ -128,9 +128,19 @@ class BuiltInPresetsTest {
         fun findFace(layout: GamepadLayout) =
             layout.controls.filterIsInstance<ControlElement.Cluster>().first { it.id == "face_cluster" }
 
-        // PS5: D-pad above symmetrical lower sticks
-        assertTrue(findDpad(BuiltInPresets.PLAYSTATION).cy < findLS(BuiltInPresets.PLAYSTATION).cy)
-        assertEquals(findLS(BuiltInPresets.PLAYSTATION).cy, findRS(BuiltInPresets.PLAYSTATION).cy, 0.001f)
+        // PS5: Larger D-pad up-left opposite face diamond, symmetrical lower sticks, Create/Options flanking above PS button
+        val psDpad = findDpad(BuiltInPresets.PLAYSTATION)
+        val psFace = findFace(BuiltInPresets.PLAYSTATION)
+        val psLs = findLS(BuiltInPresets.PLAYSTATION)
+        val psRs = findRS(BuiltInPresets.PLAYSTATION)
+        val psBack = BuiltInPresets.PLAYSTATION.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.BACK }
+        val psStart = BuiltInPresets.PLAYSTATION.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.START }
+        val psGuide = BuiltInPresets.PLAYSTATION.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.GUIDE }
+        assertTrue(psDpad.cy < psLs.cy)
+        assertEquals(psDpad.cy, psFace.cy, 0.01f)
+        assertTrue("PS5 D-pad should be larger than Xbox D-pad", psDpad.width > findDpad(BuiltInPresets.XBOX).width)
+        assertEquals(psLs.cy, psRs.cy, 0.001f)
+        assertTrue("PS5 Guide must sit below Create/Options", psGuide.cy > psBack.cy && psGuide.cy > psStart.cy)
 
         // Xbox / Switch Pro / Switch 2 / GameCube: Asymmetric Left Stick above D-pad
         assertTrue(findLS(BuiltInPresets.XBOX).cy < findDpad(BuiltInPresets.XBOX).cy)
@@ -138,15 +148,24 @@ class BuiltInPresetsTest {
         assertTrue(findLS(BuiltInPresets.SWITCH_2).cy < findDpad(BuiltInPresets.SWITCH_2).cy)
         assertTrue(findLS(BuiltInPresets.GAMECUBE).cy < findDpad(BuiltInPresets.GAMECUBE).cy)
 
+        // Switch Pro: - / + flanking above Capture and Home
+        val swBack = BuiltInPresets.SWITCH_PRO.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.BACK }
+        val swStart = BuiltInPresets.SWITCH_PRO.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.START }
+        val swGuide = BuiltInPresets.SWITCH_PRO.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.GUIDE }
+        val swShare = BuiltInPresets.SWITCH_PRO.controls.filterIsInstance<ControlElement.Button>().first { it.button == GamepadButton.SHARE }
+        assertTrue(swBack.cy < swShare.cy && swStart.cy < swGuide.cy)
+        assertTrue(swShare.cx < swGuide.cx)
+
         // Wii U Pro: Symmetrical TOP sticks above BOTH D-pad and ABXY
         assertTrue(findLS(BuiltInPresets.WII_U).cy < findDpad(BuiltInPresets.WII_U).cy)
         assertTrue(findRS(BuiltInPresets.WII_U).cy < findFace(BuiltInPresets.WII_U).cy)
         assertEquals(findLS(BuiltInPresets.WII_U).cy, findRS(BuiltInPresets.WII_U).cy, 0.001f)
 
-        // Steam Deck: Symmetrical inner sticks flanked by outer D-pad and outer ABXY
+        // Steam Deck: Symmetrical high inner sticks aligned with outer D-pad & ABXY
         assertTrue(findDpad(BuiltInPresets.STEAM_DECK).cx < findLS(BuiltInPresets.STEAM_DECK).cx)
         assertTrue(findRS(BuiltInPresets.STEAM_DECK).cx < findFace(BuiltInPresets.STEAM_DECK).cx)
         assertEquals(findLS(BuiltInPresets.STEAM_DECK).cy, findRS(BuiltInPresets.STEAM_DECK).cy, 0.001f)
+        assertEquals(findDpad(BuiltInPresets.STEAM_DECK).cy, findLS(BuiltInPresets.STEAM_DECK).cy, 0.01f)
 
         // GameCube: Large center emerald A, smaller red B, smaller C-stick
         val gcFace = findFace(BuiltInPresets.GAMECUBE)
