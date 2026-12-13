@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pilarpaladin.easypad.data.GamepadProfile
+import io.github.pilarpaladin.easypad.data.ProfileStoreState
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GyroConfig
@@ -73,6 +75,8 @@ enum class MenuPage { ROOT, LAYOUT, ABOUT }
 @Composable
 fun ChromeOverlay(
     connectionState: TransportConnectionState,
+    profileStore: ProfileStoreState,
+    profileActions: ProfileActions,
     activeLayout: GamepadLayout,
     userLayouts: List<GamepadLayout> = emptyList(),
     corruptFileNotice: String? = null,
@@ -236,6 +240,8 @@ fun ChromeOverlay(
                                 }
                                 when (menuPage) {
                                     MenuPage.ROOT -> MenuRootContent(
+                                        activeProfileName = profileStore.activeProfile()?.name
+                                            ?: GamepadProfile.DEFAULT_PROFILE_NAME,
                                         activeLayoutName = activeLayout.name,
                                         featuresStatusLabel = featuresSummaryLabel(
                                             tiltEnabled = tiltSteeringConfig.enabled && isTiltAvailable,
@@ -316,7 +322,9 @@ fun ChromeOverlay(
                 onDismiss = { activePanel = ActivePanel.NONE }
             )
             ActivePanel.PROFILES -> ProfilesSheet(
+                profileStore = profileStore,
                 activeLayoutName = activeLayout.name,
+                actions = profileActions,
                 onDismiss = { activePanel = ActivePanel.NONE }
             )
             ActivePanel.NONE, ActivePanel.CONNECTION, ActivePanel.MENU -> {}
@@ -410,6 +418,7 @@ private fun HoldToOpenPill(
 
 @Composable
 private fun MenuRootContent(
+    activeProfileName: String,
     activeLayoutName: String,
     featuresStatusLabel: String,
     onOpenProfiles: () -> Unit,
@@ -418,7 +427,7 @@ private fun MenuRootContent(
     onQuitApp: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MenuNavRow("Profiles", "Coming Soon") { onOpenProfiles() }
+        MenuNavRow("Profiles", activeProfileName) { onOpenProfiles() }
         MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
         MenuNavRow("Features", featuresStatusLabel) { onOpenFeatures() }
         MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }

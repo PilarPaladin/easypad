@@ -1,0 +1,204 @@
+package io.github.pilarpaladin.easypad.data
+
+import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.GamepadLayout
+import io.github.pilarpaladin.easypad.model.GyroConfig
+import io.github.pilarpaladin.easypad.model.HapticsConfig
+import io.github.pilarpaladin.easypad.model.HapticsStrength
+import io.github.pilarpaladin.easypad.model.StickSide
+import io.github.pilarpaladin.easypad.model.TiltBlendMode
+import io.github.pilarpaladin.easypad.model.TiltSteeringConfig
+import io.github.pilarpaladin.easypad.model.TriggerMode
+import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
+import io.github.pilarpaladin.easypad.model.VolumeButtonTarget
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class StickResponseCurve(val label: String) {
+    LINEAR("Linear"),
+    PRECISION("Precision"),
+    EXPONENTIAL("Exponential")
+}
+
+@Serializable
+data class StickCurveConfig(
+    val leftCurve: StickResponseCurve = StickResponseCurve.LINEAR,
+    val rightCurve: StickResponseCurve = StickResponseCurve.LINEAR,
+    val leftDeadzone: Float = DEFAULT_INNER_DEADZONE,
+    val rightDeadzone: Float = DEFAULT_INNER_DEADZONE,
+    val leftOuterDeadzone: Float = DEFAULT_OUTER_DEADZONE,
+    val rightOuterDeadzone: Float = DEFAULT_OUTER_DEADZONE
+) {
+    companion object {
+        const val MIN_INNER_DEADZONE = 0.0f
+        const val MAX_INNER_DEADZONE = 0.45f
+        const val DEFAULT_INNER_DEADZONE = 0.0f
+
+        const val MIN_OUTER_DEADZONE = 0.55f
+        const val MAX_OUTER_DEADZONE = 1.0f
+        const val DEFAULT_OUTER_DEADZONE = 1.0f
+    }
+}
+
+@Serializable
+data class TriggerProfileConfig(
+    val leftMode: TriggerMode = TriggerMode.DIGITAL,
+    val rightMode: TriggerMode = TriggerMode.DIGITAL,
+    val hairTriggerThreshold: Float = DEFAULT_HAIR_TRIGGER_THRESHOLD
+) {
+    companion object {
+        const val MIN_HAIR_TRIGGER_THRESHOLD = 0.05f
+        const val MAX_HAIR_TRIGGER_THRESHOLD = 0.95f
+        const val DEFAULT_HAIR_TRIGGER_THRESHOLD = 0.5f
+    }
+}
+
+@Serializable
+data class ShakeActionConfig(
+    val enabled: Boolean = false,
+    val target: VolumeButtonTarget = VolumeButtonTarget.NONE,
+    val thresholdG: Float = DEFAULT_THRESHOLD_G
+) {
+    companion object {
+        const val MIN_THRESHOLD_G = 1.2f
+        const val MAX_THRESHOLD_G = 5.0f
+        const val DEFAULT_THRESHOLD_G = 2.2f
+    }
+}
+
+@Serializable
+data class GamepadProfile(
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val id: String,
+    val name: String,
+    val updatedAt: Long = 0L,
+    val layoutId: String = BuiltInPresets.XBOX.id,
+    val customLayout: GamepadLayout? = null,
+    val gyroConfig: GyroConfig = GyroConfig(),
+    val tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
+    val volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
+    val hapticsConfig: HapticsConfig = HapticsConfig(),
+    val stickCurveConfig: StickCurveConfig = StickCurveConfig(),
+    val triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
+    val shakeActionConfig: ShakeActionConfig = ShakeActionConfig(),
+    val overlayOpacity: Float = GamepadLayout.MAX_OPACITY,
+    val exitLockEnabled: Boolean = false
+) {
+    fun isDefaultProfile(): Boolean = id == DEFAULT_PROFILE_ID
+
+    fun featureSummary(): String {
+        val parts = buildList {
+            if (tiltSteeringConfig.enabled) add("Tilt")
+            if (gyroConfig.enabled) add("Gyro")
+            if (volumeButtonConfig.enabled) add("Keys: ${volumeButtonConfig.summaryLabel()}")
+            if (hapticsConfig.enabled) add("Haptics")
+        }
+        return if (parts.isEmpty()) "Standard inputs" else parts.joinToString(" · ")
+    }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 1
+        const val DEFAULT_PROFILE_ID = "profile_default"
+        const val DEFAULT_PROFILE_NAME = "Default"
+        const val MAX_NAME_LENGTH = 60
+    }
+}
+
+@Serializable
+data class ProfileStoreState(
+    val schemaVersion: Int = GamepadProfile.CURRENT_SCHEMA_VERSION,
+    val activeProfileId: String = GamepadProfile.DEFAULT_PROFILE_ID,
+    val profiles: List<GamepadProfile> = emptyList()
+) {
+    fun activeProfile(): GamepadProfile? =
+        profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+}
+
+/**
+ * Pure snapshot of legacy flat DataStore preferences used for one-time migration
+ * into the initial "Default" profile.
+ */
+data class LegacySettingsSnapshot(
+    val activeLayoutId: String = BuiltInPresets.XBOX.id,
+    val gyroConfig: GyroConfig = GyroConfig(),
+    val tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
+    val volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
+    val hapticsConfig: HapticsConfig = HapticsConfig()
+)
+
+object ProfileStarterTemplates {
+    const val STANDARD_ID = "template_standard"
+    const val RACING_ID = "template_racing_tilt"
+    const val FPS_ID = "template_fps_gyro"
+
+    val STANDARD = GamepadProfile(
+        id = STANDARD_ID,
+        name = "Standard",
+        layoutId = BuiltInPresets.XBOX.id,
+        customLayout = null,
+        gyroConfig = GyroConfig(enabled = false),
+        tiltSteeringConfig = TiltSteeringConfig(enabled = false),
+        volumeButtonConfig = VolumeButtonConfig(enabled = false),
+        hapticsConfig = HapticsConfig(
+            enabled = true,
+            strength = HapticsStrength.MEDIUM,
+            analogRimAndTriggerTicks = true
+        )
+    )
+
+    val RACING_TILT_STEER = GamepadProfile(
+        id = RACING_ID,
+        name = "Racing (Tilt Steer)",
+        layoutId = BuiltInPresets.XBOX.id,
+        customLayout = null,
+        gyroConfig = GyroConfig(enabled = false),
+        tiltSteeringConfig = TiltSteeringConfig(
+            enabled = true,
+            blendMode = TiltBlendMode.OVERRIDE,
+            targetStick = StickSide.LEFT,
+            maxAngleDeg = 35f,
+            deadzoneDeg = 3f,
+            invertAxis = false
+        ),
+        volumeButtonConfig = VolumeButtonConfig(
+            enabled = true,
+            volumeUpTarget = VolumeButtonTarget.R1,
+            volumeDownTarget = VolumeButtonTarget.L1
+        ),
+        hapticsConfig = HapticsConfig(
+            enabled = true,
+            strength = HapticsStrength.MEDIUM,
+            analogRimAndTriggerTicks = true
+        )
+    )
+
+    val FPS_GYRO_AIM = GamepadProfile(
+        id = FPS_ID,
+        name = "FPS (Gyro Aim)",
+        layoutId = BuiltInPresets.XBOX.id,
+        customLayout = null,
+        gyroConfig = GyroConfig(
+            enabled = true,
+            targetStick = StickSide.RIGHT,
+            sensitivity = 1.5f,
+            invertY = false
+        ),
+        tiltSteeringConfig = TiltSteeringConfig(enabled = false),
+        volumeButtonConfig = VolumeButtonConfig(
+            enabled = true,
+            volumeUpTarget = VolumeButtonTarget.R2,
+            volumeDownTarget = VolumeButtonTarget.L2
+        ),
+        hapticsConfig = HapticsConfig(
+            enabled = true,
+            strength = HapticsStrength.LIGHT,
+            analogRimAndTriggerTicks = true
+        )
+    )
+
+    val ALL: List<GamepadProfile> = listOf(
+        STANDARD,
+        RACING_TILT_STEER,
+        FPS_GYRO_AIM
+    )
+}

@@ -37,6 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.github.pilarpaladin.easypad.data.GamepadProfile
+import io.github.pilarpaladin.easypad.data.ProfileImportResult
+import io.github.pilarpaladin.easypad.data.ProfileJsonCodec
+import io.github.pilarpaladin.easypad.data.ProfileManager
+import io.github.pilarpaladin.easypad.data.ProfileStoreState
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
@@ -55,10 +60,15 @@ import io.github.pilarpaladin.easypad.transport.BluetoothHidService
 import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
 import io.github.pilarpaladin.easypad.ui.editor.LayoutEditorOverlay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
@@ -66,6 +76,18 @@ class MainActivity : ComponentActivity() {
     private var activeLayout by mutableStateOf(BuiltInPresets.XBOX)
     private var editingLayout by mutableStateOf<GamepadLayout?>(null)
     private var pendingExportLayout: GamepadLayout? = null
+    private var pendingProfileExport: Pair<String, String>? = null
+    private var profileStore by mutableStateOf(
+        ProfileStoreState(
+            activeProfileId = GamepadProfile.DEFAULT_PROFILE_ID,
+            profiles = listOf(
+                GamepadProfile(
+                    id = GamepadProfile.DEFAULT_PROFILE_ID,
+                    name = GamepadProfile.DEFAULT_PROFILE_NAME
+                )
+            )
+        )
+    )
     private var gyroConfig by mutableStateOf(GyroConfig())
     private var tiltSteeringConfig by mutableStateOf(TiltSteeringConfig())
     private var volumeButtonConfig by mutableStateOf(VolumeButtonConfig())
@@ -100,6 +122,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var tiltController: TiltSensorController
     private lateinit var layoutRepository: LayoutRepository
     private lateinit var appPreferences: AppPreferences
+
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistenceChannel = Channel<Pair<ProfileStoreState, GamepadProfile>>(Channel.CONFLATED)
 
     private val fallbackConnectionFlow =
         MutableStateFlow<TransportConnectionState>(TransportConnectionState.Initializing)
@@ -168,12 +193,38 @@ class MainActivity : ComponentActivity() {
                 val imported = layoutRepository.importLayoutJson(raw).getOrThrow()
                 activeLayout = imported
                 editingLayout = imported
-                surfaceResetNonce++
-                hidService?.flushNeutral()
+                syncActiveLayoutToProfile(imported)
+                neutralizeAllInputs(recenterTilt = false)
                 Toast.makeText(this, "Imported ${imported.name}", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Invalid EasyPad layout JSON", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private val exportProfileLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val payload = pendingProfileExport
+        pendingProfileExport = null
+        if (uri != null && payload != null) {
+            val (label, json) = payload
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open destination file")
+                Toast.makeText(this, "Exported $label", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val importProfileOrLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handleProfileOrLayoutImport(uri)
         }
     }
 
@@ -191,6 +242,14 @@ class MainActivity : ComponentActivity() {
         }
         layoutRepository = LayoutRepository(File(filesDir, "layouts_v1.json"))
         appPreferences = AppPreferences(this)
+
+        persistenceScope.launch {
+            for ((store, activeProfile) in persistenceChannel) {
+                runCatching {
+                    appPreferences.saveProfileStoreAtomically(store, activeProfile)
+                }
+            }
+        }
 
         val serviceIntent = Intent(this, BluetoothHidService::class.java)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
@@ -214,16 +273,29 @@ class MainActivity : ComponentActivity() {
                 }
                 val connState by stateFlow.collectAsState()
 
-                // Hydrate persisted preferences once on launch
+                // Hydrate persisted preferences & run one-time profile migration once on launch
                 LaunchedEffect(Unit) {
                     val saved = appPreferences.settingsFlow.first()
-                    gyroConfig = saved.gyroConfig
-                    tiltSteeringConfig = saved.tiltSteeringConfig
-                    volumeButtonConfig = saved.volumeButtonConfig
-                    hapticsConfig = saved.hapticsConfig
                     editorGridSnap = saved.editorGridSnap
-                    layoutRepository.findById(saved.activeLayoutId)?.let {
-                        activeLayout = it
+                    val activeCustom = layoutRepository.findById(saved.activeLayoutId)
+                        ?.takeIf { !it.isBuiltIn }
+                    val migration = ProfileManager.migrateIfNeeded(
+                        existingStore = saved.profileStoreState,
+                        legacy = saved.toLegacySnapshot(),
+                        activeCustomLayout = activeCustom
+                    )
+                    val activeProfile = migration.state.activeProfile()
+                        ?: GamepadProfile(
+                            id = GamepadProfile.DEFAULT_PROFILE_ID,
+                            name = GamepadProfile.DEFAULT_PROFILE_NAME
+                        )
+                    applyProfileToMemory(
+                        newStore = migration.state,
+                        profile = activeProfile,
+                        neutralize = false
+                    )
+                    if (migration.migratedFromLegacy) {
+                        enqueueProfilePersist(migration.state, activeProfile)
                     }
                 }
 
@@ -302,17 +374,20 @@ class MainActivity : ComponentActivity() {
                                 layoutRepository.deleteUserLayout(draft.id)
                                 editingLayout = null
                                 activeLayout = BuiltInPresets.XBOX
-                                scope.launch { appPreferences.setActiveLayoutId(BuiltInPresets.XBOX.id) }
+                                syncActiveLayoutToProfile(BuiltInPresets.XBOX)
                             },
                             onDone = {
                                 editingLayout = null
                                 surfaceResetNonce++
-                                scope.launch { appPreferences.setActiveLayoutId(activeLayout.id) }
+                                syncActiveLayoutToProfile(activeLayout)
                             }
                         )
                     } else {
+                        val profileActions = remember { buildProfileActions() }
                         ChromeOverlay(
                             connectionState = connState,
+                            profileStore = profileStore,
+                            profileActions = profileActions,
                             activeLayout = activeLayout,
                             userLayouts = userLayouts,
                             corruptFileNotice = corruptFileNotice,
@@ -331,7 +406,7 @@ class MainActivity : ComponentActivity() {
                                 activeLayout = selected
                                 surfaceResetNonce++
                                 service?.flushNeutral()
-                                scope.launch { appPreferences.setActiveLayoutId(selected.id) }
+                                syncActiveLayoutToProfile(selected)
                             },
                             onCreateBlankLayout = {
                                 val blank = layoutRepository.createBlankLayout()
@@ -339,7 +414,7 @@ class MainActivity : ComponentActivity() {
                                 editingLayout = blank
                                 surfaceResetNonce++
                                 service?.flushNeutral()
-                                scope.launch { appPreferences.setActiveLayoutId(blank.id) }
+                                syncActiveLayoutToProfile(blank)
                             },
                             onDuplicateLayout = { source, openEditor ->
                                 val copy = layoutRepository.duplicateLayout(source)
@@ -348,7 +423,7 @@ class MainActivity : ComponentActivity() {
                                     editingLayout = copy
                                     surfaceResetNonce++
                                     service?.flushNeutral()
-                                    scope.launch { appPreferences.setActiveLayoutId(copy.id) }
+                                    syncActiveLayoutToProfile(copy)
                                 } else {
                                     Toast.makeText(this@MainActivity, "Created \"${copy.name}\"", Toast.LENGTH_SHORT).show()
                                 }
@@ -359,13 +434,14 @@ class MainActivity : ComponentActivity() {
                                     editingLayout = target
                                     surfaceResetNonce++
                                     service?.flushNeutral()
-                                    scope.launch { appPreferences.setActiveLayoutId(target.id) }
+                                    syncActiveLayoutToProfile(target)
                                 }
                             },
                             onRenameLayout = { target, newName ->
                                 val renamed = layoutRepository.renameUserLayout(target.id, newName)
                                 if (renamed != null && activeLayout.id == target.id) {
                                     activeLayout = renamed
+                                    syncActiveLayoutToProfile(renamed)
                                 }
                             },
                             onExportLayout = { target ->
@@ -379,7 +455,7 @@ class MainActivity : ComponentActivity() {
                                         activeLayout = BuiltInPresets.XBOX
                                         surfaceResetNonce++
                                         service?.flushNeutral()
-                                        scope.launch { appPreferences.setActiveLayoutId(BuiltInPresets.XBOX.id) }
+                                        syncActiveLayoutToProfile(BuiltInPresets.XBOX)
                                     }
                                 }
                             },
@@ -388,8 +464,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onGyroConfigChanged = { updated ->
                                 gyroConfig = updated
+                                var updatedTilt = tiltSteeringConfig
                                 if (updated.enabled && tiltSteeringConfig.enabled) {
-                                    tiltSteeringConfig = tiltSteeringConfig.copy(enabled = false)
+                                    updatedTilt = tiltSteeringConfig.copy(enabled = false)
+                                    tiltSteeringConfig = updatedTilt
                                     tiltController.release()
                                     tiltSteerXState.floatValue = 0f
                                 }
@@ -397,12 +475,16 @@ class MainActivity : ComponentActivity() {
                                     gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
                                     service?.flushNeutral()
                                 }
-                                scope.launch { appPreferences.setGyroConfig(updated) }
+                                updateActiveProfileAndPersist {
+                                    it.copy(gyroConfig = updated, tiltSteeringConfig = updatedTilt)
+                                }
                             },
                             onTiltSteeringConfigChanged = { updated ->
                                 tiltSteeringConfig = updated
+                                var updatedGyro = gyroConfig
                                 if (updated.enabled && gyroConfig.enabled) {
-                                    gyroConfig = gyroConfig.copy(enabled = false)
+                                    updatedGyro = gyroConfig.copy(enabled = false)
+                                    gyroConfig = updatedGyro
                                     gyroController.release()
                                     gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
                                 }
@@ -411,7 +493,9 @@ class MainActivity : ComponentActivity() {
                                     tiltSteerXState.floatValue = 0f
                                     service?.flushNeutral()
                                 }
-                                scope.launch { appPreferences.setTiltSteeringConfig(updated) }
+                                updateActiveProfileAndPersist {
+                                    it.copy(tiltSteeringConfig = updated, gyroConfig = updatedGyro)
+                                }
                             },
                             onRecenterTiltSteering = {
                                 tiltController.recenter()
@@ -427,11 +511,11 @@ class MainActivity : ComponentActivity() {
                                 volumeButtonConfig = updated
                                 clearVolumeKeys()
                                 service?.flushNeutral()
-                                scope.launch { appPreferences.setVolumeButtonConfig(updated) }
+                                updateActiveProfileAndPersist { it.copy(volumeButtonConfig = updated) }
                             },
                             onHapticsConfigChanged = { updated ->
                                 hapticsConfig = updated
-                                scope.launch { appPreferences.setHapticsConfig(updated) }
+                                updateActiveProfileAndPersist { it.copy(hapticsConfig = updated) }
                             },
                             onTestHapticPulse = { hapticsEngine.playTestPulse(it) },
                             onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
@@ -496,6 +580,247 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun buildProfileActions(): ProfileActions = ProfileActions(
+        resolveLayoutName = { profile -> resolveProfileLayoutName(profile) },
+        onSwitchProfile = { target ->
+            val switched = ProfileManager.switchProfile(profileStore, target.id)
+            if (switched != null) {
+                val (newStore, activeProfile) = switched
+                applyAndPersistProfile(newStore, activeProfile, neutralize = true)
+                hapticsEngine.playMenuConfirm()
+                Toast.makeText(this, "Switched to \"${activeProfile.name}\"", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onSaveCurrentAsNew = { name ->
+            val snapshot = captureCurrentSnapshot()
+            val (newStore, created) = ProfileManager.saveCurrentAsNew(profileStore, name, snapshot)
+            applyAndPersistProfile(newStore, created, neutralize = false)
+            hapticsEngine.playMenuConfirm()
+            Toast.makeText(this, "Saved profile \"${created.name}\"", Toast.LENGTH_SHORT).show()
+        },
+        onRenameProfile = { target, newName ->
+            val renamedStore = ProfileManager.renameProfile(profileStore, target.id, newName)
+            if (renamedStore != null) {
+                profileStore = renamedStore
+                renamedStore.activeProfile()?.let { enqueueProfilePersist(renamedStore, it) }
+            }
+        },
+        onDuplicateProfile = { source ->
+            val snapshotSource = withLatestCustomLayout(source)
+            val preppedStore = profileStore.copy(
+                profiles = profileStore.profiles.map { if (it.id == source.id) snapshotSource else it }
+            )
+            val duplicated = ProfileManager.duplicateProfile(preppedStore, source.id)
+            if (duplicated != null) {
+                val (newStore, copy) = duplicated
+                applyAndPersistProfile(newStore, copy, neutralize = true)
+                Toast.makeText(this, "Created \"${copy.name}\"", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onDeleteProfile = { target ->
+            val wasActive = target.id == profileStore.activeProfileId
+            val updatedStore = ProfileManager.deleteProfile(profileStore, target.id)
+            if (updatedStore != null) {
+                val activeProfile = updatedStore.activeProfile()
+                if (activeProfile != null) {
+                    if (wasActive) {
+                        applyAndPersistProfile(updatedStore, activeProfile, neutralize = true)
+                    } else {
+                        profileStore = updatedStore
+                        enqueueProfilePersist(updatedStore, activeProfile)
+                    }
+                }
+            }
+        },
+        onLoadStarterTemplate = { template ->
+            val (newStore, updatedActive) = ProfileManager.applyStarterTemplate(
+                state = profileStore,
+                template = template,
+                cloneAsNew = false
+            )
+            applyAndPersistProfile(newStore, updatedActive, neutralize = true)
+            hapticsEngine.playMenuConfirm()
+            Toast.makeText(this, "Loaded \"${template.name}\" template", Toast.LENGTH_SHORT).show()
+        },
+        onCloneStarterTemplate = { template ->
+            val (newStore, cloned) = ProfileManager.applyStarterTemplate(
+                state = profileStore,
+                template = template,
+                cloneAsNew = true
+            )
+            applyAndPersistProfile(newStore, cloned, neutralize = true)
+            hapticsEngine.playMenuConfirm()
+            Toast.makeText(this, "Created \"${cloned.name}\"", Toast.LENGTH_SHORT).show()
+        },
+        onExportProfile = { target ->
+            val enriched = withLatestCustomLayout(target)
+            val json = ProfileJsonCodec.encodeProfileExport(enriched)
+            val safeName = enriched.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "easypad_profile" }
+            pendingProfileExport = "\"${enriched.name}\"" to json
+            exportProfileLauncher.launch("${safeName}_profile.json")
+        },
+        onExportAllProfiles = {
+            val enrichedList = profileStore.profiles.map { withLatestCustomLayout(it) }
+            val json = ProfileJsonCodec.encodeAllProfilesExport(enrichedList)
+            pendingProfileExport = "${enrichedList.size} profiles" to json
+            exportProfileLauncher.launch("easypad_profiles_backup.json")
+        },
+        onImportProfileOrLayout = {
+            importProfileOrLayoutLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+    )
+
+    private fun handleProfileOrLayoutImport(uri: Uri) {
+        val rawResult = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                val buffer = CharArray(8192)
+                val sb = StringBuilder()
+                var total = 0
+                while (true) {
+                    val read = reader.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > 2 * 1024 * 1024) {
+                        throw IllegalArgumentException("Import file exceeds 2 MB size limit.")
+                    }
+                    sb.append(buffer, 0, read)
+                }
+                sb.toString()
+            } ?: throw IllegalArgumentException("Unable to read selected file.")
+        }
+
+        val raw = rawResult.getOrElse { err ->
+            Toast.makeText(this, "Import failed: ${err.message ?: "read error"}", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val decoded = ProfileJsonCodec.decodeImport(raw)
+        decoded.onSuccess { result ->
+            when (result) {
+                is ProfileImportResult.SingleProfile -> {
+                    val (newStore, added) = ProfileManager.importProfiles(profileStore, listOf(result.profile))
+                    val imported = added.first()
+                    imported.customLayout?.let { layoutRepository.upsertUserLayout(it) }
+                    applyAndPersistProfile(newStore, imported, neutralize = true)
+                    Toast.makeText(this, "Imported profile \"${imported.name}\"", Toast.LENGTH_SHORT).show()
+                }
+
+                is ProfileImportResult.ProfileBundle -> {
+                    val (newStore, added) = ProfileManager.importProfiles(profileStore, result.profiles)
+                    added.forEach { p -> p.customLayout?.let { layoutRepository.upsertUserLayout(it) } }
+                    val active = added.first()
+                    applyAndPersistProfile(newStore, active, neutralize = true)
+                    Toast.makeText(this, "Imported ${added.size} profiles", Toast.LENGTH_SHORT).show()
+                }
+
+                is ProfileImportResult.LegacyLayout -> {
+                    val uniqueLayout = result.layout.copy(
+                        id = "user_${UUID.randomUUID()}",
+                        isBuiltIn = false
+                    )
+                    layoutRepository.upsertUserLayout(uniqueLayout)
+                    activeLayout = uniqueLayout
+                    neutralizeAllInputs(recenterTilt = false)
+                    syncActiveLayoutToProfile(uniqueLayout)
+                    Toast.makeText(this, "Imported layout \"${uniqueLayout.name}\"", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.onFailure { err ->
+            Toast.makeText(
+                this,
+                "Import failed: ${err.message ?: "Invalid EasyPad JSON"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun resolveProfileLayoutName(profile: GamepadProfile): String {
+        layoutRepository.findById(profile.layoutId)?.let { return it.name }
+        profile.customLayout?.let { return it.name }
+        return BuiltInPresets.XBOX.name
+    }
+
+    private fun withLatestCustomLayout(profile: GamepadProfile): GamepadProfile {
+        val liveLayout = layoutRepository.findById(profile.layoutId)
+        return when {
+            liveLayout != null && !liveLayout.isBuiltIn -> profile.copy(customLayout = liveLayout)
+            liveLayout != null && liveLayout.isBuiltIn -> profile.copy(customLayout = null)
+            else -> profile
+        }
+    }
+
+    private fun captureCurrentSnapshot(): GamepadProfile {
+        val base = profileStore.activeProfile()
+            ?: GamepadProfile(id = GamepadProfile.DEFAULT_PROFILE_ID, name = GamepadProfile.DEFAULT_PROFILE_NAME)
+        val embeddedCustom = activeLayout.takeIf { !it.isBuiltIn }
+        return base.copy(
+            layoutId = activeLayout.id,
+            customLayout = embeddedCustom,
+            gyroConfig = gyroConfig,
+            tiltSteeringConfig = tiltSteeringConfig,
+            volumeButtonConfig = volumeButtonConfig,
+            hapticsConfig = hapticsConfig
+        )
+    }
+
+    private fun syncActiveLayoutToProfile(layout: GamepadLayout) {
+        val embeddedCustom = layout.takeIf { !it.isBuiltIn }
+        updateActiveProfileAndPersist {
+            it.copy(layoutId = layout.id, customLayout = embeddedCustom)
+        }
+    }
+
+    private fun updateActiveProfileAndPersist(transform: (GamepadProfile) -> GamepadProfile) {
+        val updatedStore = ProfileManager.updateActiveProfile(profileStore, transform = transform)
+        profileStore = updatedStore
+        updatedStore.activeProfile()?.let { enqueueProfilePersist(updatedStore, it) }
+    }
+
+    private fun applyAndPersistProfile(
+        newStore: ProfileStoreState,
+        profile: GamepadProfile,
+        neutralize: Boolean
+    ) {
+        applyProfileToMemory(newStore, profile, neutralize)
+        enqueueProfilePersist(newStore, profile)
+    }
+
+    private fun applyProfileToMemory(
+        newStore: ProfileStoreState,
+        profile: GamepadProfile,
+        neutralize: Boolean
+    ) {
+        if (neutralize) {
+            neutralizeAllInputs(recenterTilt = true)
+        }
+        val resolvedLayout = layoutRepository.findById(profile.layoutId)
+            ?: profile.customLayout?.also { layoutRepository.upsertUserLayout(it) }
+            ?: BuiltInPresets.XBOX
+
+        profileStore = newStore
+        activeLayout = resolvedLayout
+        gyroConfig = profile.gyroConfig
+        tiltSteeringConfig = profile.tiltSteeringConfig
+        volumeButtonConfig = profile.volumeButtonConfig
+        hapticsConfig = profile.hapticsConfig
+        if (::hapticsEngine.isInitialized) {
+            hapticsEngine.config = profile.hapticsConfig
+        }
+    }
+
+    private fun enqueueProfilePersist(store: ProfileStoreState, activeProfile: GamepadProfile) {
+        persistenceChannel.trySend(store to activeProfile)
+    }
+
+    private fun neutralizeAllInputs(recenterTilt: Boolean) {
+        surfaceResetNonce++
+        if (::gyroController.isInitialized) gyroController.release()
+        if (::tiltController.isInitialized) tiltController.release()
+        clearActiveMotionOutputs(recenterTilt = recenterTilt)
+        clearVolumeKeys()
+        hidService?.flushNeutral()
     }
 
     private fun launchDiscoverable() {
@@ -633,6 +958,7 @@ class MainActivity : ComponentActivity() {
         gyroController.release()
         tiltController.release()
         clearVolumeKeys()
+        persistenceChannel.close()
         layoutRepository.close()
         if (isBound) {
             unbindService(serviceConnection)

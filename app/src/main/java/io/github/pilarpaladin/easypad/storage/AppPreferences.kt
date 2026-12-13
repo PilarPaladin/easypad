@@ -6,6 +6,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.pilarpaladin.easypad.data.GamepadProfile
+import io.github.pilarpaladin.easypad.data.LegacySettingsSnapshot
+import io.github.pilarpaladin.easypad.data.ProfileJsonCodec
+import io.github.pilarpaladin.easypad.data.ProfileStoreState
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GyroConfig
 import io.github.pilarpaladin.easypad.model.HapticsConfig
@@ -26,8 +30,17 @@ data class PersistedAppSettings(
     val tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
     val volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
     val hapticsConfig: HapticsConfig = HapticsConfig(),
-    val editorGridSnap: Boolean = true
-)
+    val editorGridSnap: Boolean = true,
+    val profileStoreState: ProfileStoreState? = null
+) {
+    fun toLegacySnapshot(): LegacySettingsSnapshot = LegacySettingsSnapshot(
+        activeLayoutId = activeLayoutId,
+        gyroConfig = gyroConfig,
+        tiltSteeringConfig = tiltSteeringConfig,
+        volumeButtonConfig = volumeButtonConfig,
+        hapticsConfig = hapticsConfig
+    )
+}
 
 class AppPreferences(private val context: Context) {
     private val keyActiveLayoutId = stringPreferencesKey("active_layout_id")
@@ -48,6 +61,8 @@ class AppPreferences(private val context: Context) {
     private val keyHapticsStrength = stringPreferencesKey("haptics_strength")
     private val keyHapticsAnalogTicks = booleanPreferencesKey("haptics_analog_ticks")
     private val keyEditorGridSnap = booleanPreferencesKey("editor_grid_snap")
+    private val keyProfilesStoreJson = stringPreferencesKey("profiles_store_json_v1")
+    private val keyActiveProfileId = stringPreferencesKey("active_profile_id_v1")
 
     val settingsFlow: Flow<PersistedAppSettings> = context.easyPadDataStore.data.map { prefs ->
         val stick = runCatching {
@@ -75,6 +90,18 @@ class AppPreferences(private val context: Context) {
         val effectiveGyroEnabled = rawGyroEnabled && !rawTiltEnabled
         val rawMaxAngle = prefs[keyTiltMaxAngleDeg] ?: TiltSteeringConfig.DEFAULT_MAX_ANGLE_DEG
         val rawDeadzone = prefs[keyTiltDeadzoneDeg] ?: TiltSteeringConfig.DEFAULT_DEADZONE_DEG
+
+        val rawProfilesJson = prefs[keyProfilesStoreJson]
+        val rawActiveProfileId = prefs[keyActiveProfileId]
+        val decodedProfileStore = rawProfilesJson?.let { raw ->
+            ProfileJsonCodec.decodeStore(raw).getOrNull()?.let { store ->
+                if (!rawActiveProfileId.isNullOrBlank() && store.profiles.any { it.id == rawActiveProfileId }) {
+                    store.copy(activeProfileId = rawActiveProfileId)
+                } else {
+                    store
+                }
+            }
+        }
 
         PersistedAppSettings(
             activeLayoutId = prefs[keyActiveLayoutId] ?: BuiltInPresets.XBOX.id,
@@ -105,7 +132,8 @@ class AppPreferences(private val context: Context) {
                 strength = strength,
                 analogRimAndTriggerTicks = prefs[keyHapticsAnalogTicks] ?: true
             ),
-            editorGridSnap = prefs[keyEditorGridSnap] ?: true
+            editorGridSnap = prefs[keyEditorGridSnap] ?: true,
+            profileStoreState = decodedProfileStore
         )
     }
 
@@ -160,5 +188,52 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setEditorGridSnap(enabled: Boolean) {
         context.easyPadDataStore.edit { it[keyEditorGridSnap] = enabled }
+    }
+
+    /**
+     * Atomically writes the profile store, activeProfileId, and all active controller
+     * settings in a single DataStore transaction so partial writes or racing collectors
+     * can never leave preferences inconsistent.
+     */
+    suspend fun saveProfileStoreAtomically(
+        store: ProfileStoreState,
+        activeProfile: GamepadProfile
+    ) {
+        val encodedStore = ProfileJsonCodec.encodeStore(store)
+        val tilt = activeProfile.tiltSteeringConfig
+        val gyro = activeProfile.gyroConfig
+        val effectiveGyroEnabled = gyro.enabled && !tilt.enabled
+        val vol = activeProfile.volumeButtonConfig
+        val haptics = activeProfile.hapticsConfig
+
+        context.easyPadDataStore.edit { prefs ->
+            prefs[keyProfilesStoreJson] = encodedStore
+            prefs[keyActiveProfileId] = store.activeProfileId
+
+            prefs[keyActiveLayoutId] = activeProfile.layoutId
+
+            prefs[keyGyroEnabled] = effectiveGyroEnabled
+            prefs[keyGyroStick] = gyro.targetStick.name
+            prefs[keyGyroSensitivity] = gyro.sensitivity
+            prefs[keyGyroInvertY] = gyro.invertY
+
+            prefs[keyTiltEnabled] = tilt.enabled
+            prefs[keyTiltBlendMode] = tilt.blendMode.name
+            prefs[keyTiltStick] = tilt.targetStick.name
+            prefs[keyTiltMaxAngleDeg] = tilt.maxAngleDeg.coerceIn(
+                TiltSteeringConfig.MIN_MAX_ANGLE_DEG,
+                TiltSteeringConfig.MAX_MAX_ANGLE_DEG
+            )
+            prefs[keyTiltDeadzoneDeg] = tilt.deadzoneDeg.coerceIn(0f, 10f)
+            prefs[keyTiltInvertAxis] = tilt.invertAxis
+
+            prefs[keyVolumeEnabled] = vol.enabled
+            prefs[keyVolumeUpTarget] = vol.volumeUpTarget.name
+            prefs[keyVolumeDownTarget] = vol.volumeDownTarget.name
+
+            prefs[keyHapticsEnabled] = haptics.enabled
+            prefs[keyHapticsStrength] = haptics.strength.name
+            prefs[keyHapticsAnalogTicks] = haptics.analogRimAndTriggerTicks
+        }
     }
 }
