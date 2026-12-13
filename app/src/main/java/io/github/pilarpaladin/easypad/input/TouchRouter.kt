@@ -803,12 +803,23 @@ class TouchRouter {
                         }
                     }
                     is ControlElement.ComboButton -> {
-                        val comboButtons = if (el.buttons.size >= 2) el.buttons else ControlElement.ComboButton.DEFAULT_COMBO_BUTTONS
-                        for (j in 0 until comboButtons.size) {
-                            val btn = comboButtons[j]
-                            mask = mask or (1 shl btn.bitIndex)
-                            if (btn == GamepadButton.L2) lt = 1f
-                            if (btn == GamepadButton.R2) rt = 1f
+                        var comboMask = 0
+                        val rawButtons = el.buttons
+                        for (j in 0 until rawButtons.size) {
+                            comboMask = comboMask or (1 shl rawButtons[j].bitIndex)
+                        }
+                        if (Integer.bitCount(comboMask) >= 2) {
+                            mask = mask or comboMask
+                            if ((comboMask and (1 shl GamepadButton.L2.bitIndex)) != 0) lt = 1f
+                            if ((comboMask and (1 shl GamepadButton.R2.bitIndex)) != 0) rt = 1f
+                        } else {
+                            val defaults = ControlElement.ComboButton.DEFAULT_COMBO_BUTTONS
+                            for (j in 0 until defaults.size) {
+                                val btn = defaults[j]
+                                mask = mask or (1 shl btn.bitIndex)
+                                if (btn == GamepadButton.L2) lt = 1f
+                                if (btn == GamepadButton.R2) rt = 1f
+                            }
                         }
                     }
                     is ControlElement.TurboButton -> {

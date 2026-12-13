@@ -111,4 +111,29 @@ class ShakeGestureDetectorTest {
         assertFalse(detector.onLinearAccelerationSample(Float.POSITIVE_INFINITY, 0f, 0f, 300L, enabled))
         assertFalse(detector.onRawAccelerometerSample(Float.NaN, 0f, 0f, 400L, enabled))
     }
+
+    @Test
+    fun earlyReleaseCheckKeepsPulseReleaseAtMsForRescheduleUntilDue() {
+        val detector = ShakeGestureDetector()
+        val config = ShakeActionConfig(
+            enabled = true,
+            button = GamepadButton.SOUTH,
+            thresholdG = 2.0f,
+            pulseDurationMs = 100L,
+            cooldownMs = 400L
+        )
+        assertTrue(detector.onLinearAccelerationSample(3.0f * ShakeGestureDetector.GRAVITY_MPS2, 0f, 0f, 1000L, config))
+        assertEquals(1100L, detector.pulseReleaseAtMs)
+
+        // Slightly early callback (t=1099ms): does not release yet, remains active with exact target timestamp
+        assertFalse(detector.completePulseRelease(1099L))
+        assertTrue(detector.isPulseActive)
+        assertEquals(1100L, detector.pulseReleaseAtMs)
+        assertTrue((detector.activeButtonMask and (1 shl GamepadButton.SOUTH.bitIndex)) != 0)
+
+        // Rescheduled callback at t=1100ms releases cleanly
+        assertTrue(detector.completePulseRelease(1100L))
+        assertFalse(detector.isPulseActive)
+        assertEquals(0, detector.activeButtonMask)
+    }
 }

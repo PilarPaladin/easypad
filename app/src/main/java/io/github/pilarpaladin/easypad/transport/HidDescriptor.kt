@@ -113,10 +113,13 @@ object HidDescriptor {
     fun isTriggerDigitallyPressed(normalizedValue: Float): Boolean =
         encodeTrigger(normalizedValue) >= TRIGGER_DIGITAL_THRESHOLD
 
-    fun encodeTrigger(value: Float): Int =
-        (value.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+    fun encodeTrigger(value: Float): Int {
+        if (!value.isFinite()) return 0
+        return (value.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+    }
 
     private fun encodeAxis(value: Float): Byte {
+        if (!value.isFinite()) return 128.toByte()
         val clamped = value.coerceIn(-1f, 1f)
         val scaled = if (clamped >= 0f) {
             128f + clamped * 127f

@@ -18,17 +18,21 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withSave
 import io.github.pilarpaladin.easypad.data.GamepadProfile
 import io.github.pilarpaladin.easypad.data.StickCurveConfig
 import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.DynamicStickVisualState
-import io.github.pilarpaladin.easypad.input.GyroAimMapper
+import io.github.pilarpaladin.easypad.input.GamepadInputBlender
 import io.github.pilarpaladin.easypad.input.HardwareInputBridge
 import io.github.pilarpaladin.easypad.input.HardwareMaskReceiver
+import io.github.pilarpaladin.easypad.input.MotionInputBridge
+import io.github.pilarpaladin.easypad.input.MotionStateReceiver
 import io.github.pilarpaladin.easypad.input.ProgressiveTriggerVisualState
 import io.github.pilarpaladin.easypad.input.ResolvedControl
-import io.github.pilarpaladin.easypad.input.TiltSteeringMapper
+import io.github.pilarpaladin.easypad.input.SurfaceResetBridge
+import io.github.pilarpaladin.easypad.input.SurfaceResetReceiver
 import io.github.pilarpaladin.easypad.input.TouchRouter
 import io.github.pilarpaladin.easypad.input.VolumeKeyMapper
 import io.github.pilarpaladin.easypad.model.ClusterMemberKind
@@ -54,16 +58,16 @@ fun GamepadSurface(
     transport: GamepadTransport?,
     haptics: LocalHapticsEngine?,
     gyroConfig: GyroConfig,
-    gyroDelta: GyroAimMapper.GyroDelta,
+    modifier: Modifier = Modifier,
     tiltSteeringConfig: TiltSteeringConfig = TiltSteeringConfig(),
-    tiltSteerX: Float = 0f,
     stickCurveConfig: StickCurveConfig = StickCurveConfig(),
     triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig(),
     overlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY,
+    motionInputBridge: MotionInputBridge? = null,
     hardwareInputBridge: HardwareInputBridge? = null,
+    surfaceResetBridge: SurfaceResetBridge? = null,
     resetNonce: Int = 0,
-    interactive: Boolean = true,
-    modifier: Modifier = Modifier
+    interactive: Boolean = true
 ) {
     AndroidView(
         modifier = modifier,
@@ -72,10 +76,12 @@ fun GamepadSurface(
             view.transport = transport
             view.haptics = haptics
             view.interactive = interactive
+            view.bindMotionInputBridge(motionInputBridge)
             view.bindHardwareInputBridge(hardwareInputBridge)
+            view.bindSurfaceResetBridge(surfaceResetBridge)
             view.updateInputTuning(stickCurveConfig, triggerProfileConfig)
             view.updateDisplayOpacity(overlayOpacity)
-            view.updateMotion(gyroConfig, gyroDelta, tiltSteeringConfig, tiltSteerX)
+            view.updateMotionConfig(gyroConfig, tiltSteeringConfig)
             if (view.gamepadLayout != layout) {
                 view.setGamepadLayout(layout)
             }
@@ -87,7 +93,7 @@ fun GamepadSurface(
     )
 }
 
-private class GamepadView(context: Context) : View(context), HardwareMaskReceiver {
+private class GamepadView(context: Context) : View(context), HardwareMaskReceiver, MotionStateReceiver, SurfaceResetReceiver {
     var transport: GamepadTransport? = null
     var haptics: LocalHapticsEngine? = null
     var interactive: Boolean = true
@@ -114,13 +120,16 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     private var touchState: GamepadState = GamepadState.NEUTRAL
     private var effectiveState: GamepadState = GamepadState.NEUTRAL
     private var gyroConfig: GyroConfig = GyroConfig()
-    private var gyroDelta: GyroAimMapper.GyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+    private var gyroDx: Float = 0f
+    private var gyroDy: Float = 0f
     private var tiltConfig: TiltSteeringConfig = TiltSteeringConfig()
     private var tiltSteerX: Float = 0f
     private var stickCurveConfig: StickCurveConfig = StickCurveConfig()
     private var triggerProfileConfig: TriggerProfileConfig = TriggerProfileConfig()
     private var profileOverlayOpacity: Float = GamepadProfile.MAX_OVERLAY_OPACITY
+    private var motionInputBridge: MotionInputBridge? = null
     private var hardwareInputBridge: HardwareInputBridge? = null
+    private var surfaceResetBridge: SurfaceResetBridge? = null
     private var hardwareInputMask: Int = 0
 
     // Pre-allocated paints & scratch rects for zero-allocation 120 Hz rendering
@@ -214,6 +223,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        isSoundEffectsEnabled = false
     }
 
     fun setGamepadLayout(newLayout: GamepadLayout) {
@@ -230,6 +240,24 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         invalidate()
     }
 
+    fun bindMotionInputBridge(bridge: MotionInputBridge?) {
+        if (motionInputBridge === bridge) return
+        if (motionInputBridge?.receiver === this) {
+            motionInputBridge?.receiver = null
+        }
+        motionInputBridge = bridge
+        bridge?.receiver = this
+        val syncedDx = bridge?.gyroDx ?: 0f
+        val syncedDy = bridge?.gyroDy ?: 0f
+        val syncedTilt = bridge?.tiltSteerX ?: 0f
+        if (gyroDx != syncedDx || gyroDy != syncedDy || tiltSteerX != syncedTilt) {
+            gyroDx = syncedDx
+            gyroDy = syncedDy
+            tiltSteerX = syncedTilt
+            invalidate()
+        }
+    }
+
     fun bindHardwareInputBridge(bridge: HardwareInputBridge?) {
         if (hardwareInputBridge === bridge) return
         if (hardwareInputBridge?.receiver === this) {
@@ -241,6 +269,35 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         if (hardwareInputMask != syncedMask) {
             hardwareInputMask = syncedMask
             invalidate()
+        }
+    }
+
+    fun bindSurfaceResetBridge(bridge: SurfaceResetBridge?) {
+        if (surfaceResetBridge === bridge) return
+        if (surfaceResetBridge?.receiver === this) {
+            surfaceResetBridge?.receiver = null
+        }
+        surfaceResetBridge = bridge
+        bridge?.receiver = this
+    }
+
+    override fun onSynchronousResetRequested() {
+        resetInputState()
+    }
+
+    override fun onMotionValuesChanged(gyroDx: Float, gyroDy: Float, tiltSteerX: Float) {
+        if (this.gyroDx == gyroDx && this.gyroDy == gyroDy && this.tiltSteerX == tiltSteerX) return
+        this.gyroDx = gyroDx
+        this.gyroDy = gyroDy
+        this.tiltSteerX = tiltSteerX
+        if (interactive) {
+            val blended = applyMotionAndHardwareToState(touchState)
+            if (blended != effectiveState) {
+                effectiveState = blended
+                // Transport-before-UI ordering
+                transport?.submitState(effectiveState, 0L, false)
+                invalidate()
+            }
         }
     }
 
@@ -283,20 +340,13 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         }
     }
 
-    fun updateMotion(
+    fun updateMotionConfig(
         newGyroConfig: GyroConfig,
-        newGyroDelta: GyroAimMapper.GyroDelta,
-        newTiltConfig: TiltSteeringConfig,
-        newTiltSteerX: Float
+        newTiltConfig: TiltSteeringConfig
     ) {
-        val changed = gyroConfig != newGyroConfig ||
-            gyroDelta != newGyroDelta ||
-            tiltConfig != newTiltConfig ||
-            tiltSteerX != newTiltSteerX
+        val changed = gyroConfig != newGyroConfig || tiltConfig != newTiltConfig
         gyroConfig = newGyroConfig
-        gyroDelta = newGyroDelta
         tiltConfig = newTiltConfig
-        tiltSteerX = newTiltSteerX
         if (changed && interactive) {
             val blended = applyMotionAndHardwareToState(touchState)
             if (blended != effectiveState) {
@@ -307,20 +357,22 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         }
     }
 
-    private fun applyMotionAndHardwareToState(baseState: GamepadState): GamepadState {
-        // Mutual exclusion safeguard: tilt steering and FPS rate gyro never fight over a stick
-        val withMotion = if (tiltConfig.enabled) {
-            TiltSteeringMapper.blendIntoState(baseState, tiltSteerX, tiltConfig)
-        } else {
-            GyroAimMapper.blendIntoState(baseState, gyroDelta, gyroConfig)
-        }
-        return VolumeKeyMapper.blendIntoState(withMotion, hardwareInputMask)
-    }
+    private fun applyMotionAndHardwareToState(baseState: GamepadState): GamepadState =
+        GamepadInputBlender.blend(
+            touchState = baseState,
+            gyroDx = gyroDx,
+            gyroDy = gyroDy,
+            gyroConfig = gyroConfig,
+            tiltSteerX = tiltSteerX,
+            tiltConfig = tiltConfig,
+            hardwareInputMask = hardwareInputMask
+        )
 
     fun resetInputState() {
         removeCallbacks(routerTickRunnable)
         touchState = router.reset()
-        gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+        gyroDx = 0f
+        gyroDy = 0f
         tiltSteerX = 0f
         hardwareInputMask = 0
         effectiveState = GamepadState.NEUTRAL
@@ -448,15 +500,31 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
     override fun onDetachedFromWindow() {
         removeCallbacks(routerTickRunnable)
         super.onDetachedFromWindow()
+        if (motionInputBridge?.receiver === this) {
+            motionInputBridge?.receiver = null
+        }
         if (hardwareInputBridge?.receiver === this) {
             hardwareInputBridge?.receiver = null
+        }
+        if (surfaceResetBridge?.receiver === this) {
+            surfaceResetBridge?.receiver = null
         }
         artCache.clear()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        hardwareInputBridge?.receiver = this
+        motionInputBridge?.let { bridge ->
+            bridge.receiver = this
+            gyroDx = bridge.gyroDx
+            gyroDy = bridge.gyroDy
+            tiltSteerX = bridge.tiltSteerX
+        }
+        hardwareInputBridge?.let { bridge ->
+            bridge.receiver = this
+            hardwareInputMask = bridge.currentMask
+        }
+        surfaceResetBridge?.receiver = this
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
         }
@@ -507,6 +575,11 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         router.setControls(resolvedControls, w, h)
     }
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!interactive) return false
         val action = event.actionMasked
@@ -534,6 +607,7 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (action == MotionEvent.ACTION_UP) performClick()
                 val id = event.getPointerId(idx)
                 changed = router.onPointerUp(id, nowMs)
                 if (changed) touchState = router.currentState
@@ -546,11 +620,9 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
 
         if (changed) {
             if (router.lastHidStateChanged || action == MotionEvent.ACTION_CANCEL) {
-                effectiveState = if (action == MotionEvent.ACTION_CANCEL) {
-                    GamepadState.NEUTRAL
-                } else {
-                    applyMotionAndHardwareToState(touchState)
-                }
+                // Blend reset touchState with active non-touch inputs (Volume Keys, Shake, Tilt/Gyro)
+                // so palm rejection / edge ACTION_CANCEL clears touch only without dropping held hardware keys
+                effectiveState = applyMotionAndHardwareToState(touchState)
                 // Transport-before-UI ordering
                 transport?.submitState(effectiveState, event.eventTime, router.lastChangeWasDigitalEdge)
             }
@@ -711,8 +783,8 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 TiltBlendMode.FINE_TUNE -> (ax + tiltSteerX).coerceIn(-1f, 1f)
             }
         } else if (gyroConfig.enabled && gyroConfig.targetStick == el.side) {
-            ax = (ax + gyroDelta.x).coerceIn(-1f, 1f)
-            ay = (ay + gyroDelta.y).coerceIn(-1f, 1f)
+            ax = (ax + gyroDx).coerceIn(-1f, 1f)
+            ay = (ay + gyroDy).coerceIn(-1f, 1f)
         }
         val capX = rc.cx + ax * r * 0.62f
         val capY = rc.cy + ay * r * 0.62f
@@ -804,13 +876,13 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
         radius: Float,
         angleDeg: Float
     ) {
-        canvas.save()
-        if (angleDeg != 0f) {
-            canvas.rotate(angleDeg, cx, cy)
+        canvas.withSave {
+            if (angleDeg != 0f) {
+                rotate(angleDeg, cx, cy)
+            }
+            scratchRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+            drawBitmap(bmp, null, scratchRect, bitmapPaint)
         }
-        scratchRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-        canvas.drawBitmap(bmp, null, scratchRect, bitmapPaint)
-        canvas.restore()
     }
 
     private fun drawDpadButton(canvas: Canvas, controlIndex: Int, rc: ResolvedControl, el: ControlElement.DpadButton) {
@@ -922,24 +994,24 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
             if (bmp != null) {
                 canvas.drawBitmap(bmp, null, scratchRect, if (valNorm >= 0.99f) triggerPressedBmpPaint else bitmapPaint)
                 if (pressed && valNorm < 0.99f) {
-                    canvas.save()
-                    if (verticalAnalogFill) {
-                        canvas.clipRect(
-                            scratchRect.left,
-                            scratchRect.top,
-                            scratchRect.right,
-                            scratchRect.top + scratchRect.height() * valNorm
-                        )
-                    } else {
-                        canvas.clipRect(
-                            scratchRect.left,
-                            scratchRect.top,
-                            scratchRect.left + scratchRect.width() * valNorm,
-                            scratchRect.bottom
-                        )
+                    canvas.withSave {
+                        if (verticalAnalogFill) {
+                            clipRect(
+                                scratchRect.left,
+                                scratchRect.top,
+                                scratchRect.right,
+                                scratchRect.top + scratchRect.height() * valNorm
+                            )
+                        } else {
+                            clipRect(
+                                scratchRect.left,
+                                scratchRect.top,
+                                scratchRect.left + scratchRect.width() * valNorm,
+                                scratchRect.bottom
+                            )
+                        }
+                        drawBitmap(bmp, null, scratchRect, triggerPressedBmpPaint)
                     }
-                    canvas.drawBitmap(bmp, null, scratchRect, triggerPressedBmpPaint)
-                    canvas.restore()
                 }
                 glyphDrawer.drawFittedText(
                     canvas, el.label, rc.cx, rc.cy,
@@ -958,24 +1030,24 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                 canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
             } else {
                 // Visual analog fill bar proportional to pull depth (vertical for Analog Slide, horizontal for progressive)
-                canvas.save()
-                if (verticalAnalogFill) {
-                    canvas.clipRect(
-                        scratchRect.left,
-                        scratchRect.top,
-                        scratchRect.right,
-                        scratchRect.top + scratchRect.height() * valNorm
-                    )
-                } else {
-                    canvas.clipRect(
-                        scratchRect.left,
-                        scratchRect.top,
-                        scratchRect.left + scratchRect.width() * valNorm,
-                        scratchRect.bottom
-                    )
+                canvas.withSave {
+                    if (verticalAnalogFill) {
+                        clipRect(
+                            scratchRect.left,
+                            scratchRect.top,
+                            scratchRect.right,
+                            scratchRect.top + scratchRect.height() * valNorm
+                        )
+                    } else {
+                        clipRect(
+                            scratchRect.left,
+                            scratchRect.top,
+                            scratchRect.left + scratchRect.width() * valNorm,
+                            scratchRect.bottom
+                        )
+                    }
+                    drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
                 }
-                canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, triggerFillPaint)
-                canvas.restore()
             }
         }
         canvas.drawRoundRect(scratchRect, rc.height * 0.35f, rc.height * 0.35f, pressedTriggerStrokePaintFor(el.side, pressed))
@@ -1045,24 +1117,29 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                     val mw = m.relWidth?.let { it * rc.width } ?: (m.relRadius * 2f * minDim)
                     val mh = m.relHeight?.let { it * rc.height } ?: (m.relRadius * 2f * minDim)
                     val side = m.triggerSide ?: TriggerSide.LEFT
-                    val touchNorm = if (pressed) router.getControlTriggerValue(controlIndex).coerceAtLeast(if (m.triggerMode == io.github.pilarpaladin.easypad.model.TriggerMode.DIGITAL) 1f else 0f) else 0f
+                    val verticalAnalogFill = triggerProfileConfig.modeFor(side) == TriggerMode.PROGRESSIVE
+                    val isAnalogTrigger = verticalAnalogFill || m.triggerMode == TriggerMode.PROGRESSIVE
+                    val touchNorm = if (pressed) {
+                        router.getControlTriggerValue(controlIndex).coerceAtLeast(if (!isAnalogTrigger) 1f else 0f)
+                    } else {
+                        0f
+                    }
                     val hwNorm = if (VolumeKeyMapper.isTriggerPressed(hardwareInputMask, side)) 1f else 0f
                     val valNorm = maxOf(touchNorm, hwNorm)
                     scratchRect.set(mx - mw * 0.5f, my - mh * 0.5f, mx + mw * 0.5f, my + mh * 0.5f)
                     val trigPressedBmpPaint = pressedTriggerBitmapPaintFor(side)
-                    val verticalAnalogFill = triggerProfileConfig.modeFor(side) == TriggerMode.PROGRESSIVE
                     val trigBmp = if (useArt) artCache.getBitmap(ArtAssetCache.resolveTriggerArtRes(pack, side)) else null
                     if (trigBmp != null) {
                         canvas.drawBitmap(trigBmp, null, scratchRect, if (valNorm >= 0.99f) trigPressedBmpPaint else bitmapPaint)
                         if (valNorm > 0f && valNorm < 0.99f) {
-                            canvas.save()
-                            if (verticalAnalogFill) {
-                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
-                            } else {
-                                canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                            canvas.withSave {
+                                if (verticalAnalogFill) {
+                                    clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
+                                } else {
+                                    clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                }
+                                drawBitmap(trigBmp, null, scratchRect, trigPressedBmpPaint)
                             }
-                            canvas.drawBitmap(trigBmp, null, scratchRect, trigPressedBmpPaint)
-                            canvas.restore()
                         }
                         glyphDrawer.drawFittedText(canvas, m.label, mx, my, minOf(mw, mh) * 0.36f, mw * 0.78f, Color.WHITE)
                     } else {
@@ -1073,14 +1150,14 @@ private class GamepadView(context: Context) : View(context), HardwareMaskReceive
                             if (valNorm >= 0.99f) {
                                 canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                             } else {
-                                canvas.save()
-                                if (verticalAnalogFill) {
-                                    canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
-                                } else {
-                                    canvas.clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                canvas.withSave {
+                                    if (verticalAnalogFill) {
+                                        clipRect(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.top + scratchRect.height() * valNorm)
+                                    } else {
+                                        clipRect(scratchRect.left, scratchRect.top, scratchRect.left + scratchRect.width() * valNorm, scratchRect.bottom)
+                                    }
+                                    drawRoundRect(scratchRect, corner, corner, trigFillPaint)
                                 }
-                                canvas.drawRoundRect(scratchRect, corner, corner, trigFillPaint)
-                                canvas.restore()
                             }
                         }
                         canvas.drawRoundRect(scratchRect, corner, corner, pressedTriggerStrokePaintFor(side, valNorm > 0f))

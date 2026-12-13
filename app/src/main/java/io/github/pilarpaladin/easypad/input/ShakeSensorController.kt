@@ -63,11 +63,17 @@ class ShakeSensorController(
     private var isRegistered: Boolean = false
     private var lastEmittedMask: Int = 0
 
-    // Pre-allocated release runnable so firing a shake never allocates a Runnable or lambda
-    private val releaseRunnable = Runnable {
-        val nowMs = SystemClock.uptimeMillis()
-        if (detector.completePulseRelease(nowMs)) {
-            emitMask(0, nowMs, false)
+    // Pre-allocated release runnable so firing a shake never allocates a Runnable or lambda.
+    // Self-heals by rescheduling if invoked slightly before pulseReleaseAtMs while pulse is still active.
+    private val releaseRunnable = object : Runnable {
+        override fun run() {
+            val nowMs = SystemClock.uptimeMillis()
+            if (detector.completePulseRelease(nowMs)) {
+                emitMask(0, nowMs, false)
+            } else if (detector.isPulseActive) {
+                val remainingMs = (detector.pulseReleaseAtMs - nowMs).coerceAtLeast(1L)
+                mainHandler.postDelayed(this, remainingMs)
+            }
         }
     }
 

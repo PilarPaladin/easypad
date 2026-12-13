@@ -139,4 +139,16 @@ class ArtAssetCacheTest {
         assertEquals(ConsoleArtPack.XBOX, legacy.effectiveArtPack())
         assertTrue(legacy.usesConsoleArt())
     }
+
+    @Test
+    fun resolveButtonArtReturnsCachedSingletonsWithZeroPerCallAllocation() {
+        val first = ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, true, "A")
+        val second = ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, true, "A")
+        assertTrue("Expected cached singleton ButtonArtSpec instance", first === second)
+
+        val customFirst = ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, true, "Jump")
+        val customSecond = ArtAssetCache.resolveButtonArt(ConsoleArtPack.XBOX, GamepadButton.SOUTH, true, "Jump")
+        assertTrue("Expected cached singleton for custom-label fallback", customFirst === customSecond)
+        assertFalse(customFirst!!.includesGlyph)
+    }
 }

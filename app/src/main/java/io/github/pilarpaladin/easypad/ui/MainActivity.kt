@@ -1,6 +1,7 @@
 package io.github.pilarpaladin.easypad.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.ActivityNotFoundException
@@ -60,10 +61,11 @@ import io.github.pilarpaladin.easypad.data.TriggerProfileConfig
 import io.github.pilarpaladin.easypad.haptics.LocalHapticsEngine
 import io.github.pilarpaladin.easypad.input.BackPressDecision
 import io.github.pilarpaladin.easypad.input.ExitLockGuard
-import io.github.pilarpaladin.easypad.input.GyroAimMapper
 import io.github.pilarpaladin.easypad.input.GyroSensorController
 import io.github.pilarpaladin.easypad.input.HardwareInputBridge
+import io.github.pilarpaladin.easypad.input.MotionInputBridge
 import io.github.pilarpaladin.easypad.input.ShakeSensorController
+import io.github.pilarpaladin.easypad.input.SurfaceResetBridge
 import io.github.pilarpaladin.easypad.input.TiltSensorController
 import io.github.pilarpaladin.easypad.input.VolumeKeyMapper
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
@@ -117,8 +119,6 @@ class MainActivity : ComponentActivity() {
     private var exitLockEnabled by mutableStateOf(false)
     private var hapticsConfig by mutableStateOf(HapticsConfig())
     private var editorGridSnap by mutableStateOf(true)
-    private var gyroDelta by mutableStateOf(GyroAimMapper.GyroDelta(0f, 0f))
-    private val tiltSteerXState = mutableFloatStateOf(0f)
     private var surfaceResetNonce by mutableIntStateOf(0)
     private var exitLockHintNonce by mutableIntStateOf(0)
     private var bondedDevices by mutableStateOf<List<BluetoothDevice>>(emptyList())
@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
 
     private val volumeKeyMapper = VolumeKeyMapper()
     private val hardwareInputBridge = HardwareInputBridge()
+    private val motionInputBridge = MotionInputBridge()
+    private val surfaceResetBridge = SurfaceResetBridge()
     private var shakePackedMask: Int = 0
     private val volumeReleaseHandler = Handler(Looper.getMainLooper())
     private val releaseVolUpRunnable = Runnable {
@@ -170,6 +172,7 @@ class MainActivity : ComponentActivity() {
         override fun onServiceDisconnected(name: ComponentName?) {
             hidService = null
             bondedDevices = emptyList()
+            surfaceResetBridge.requestReset()
             clearActiveMotionOutputs(recenterTilt = true)
             clearShakeAction()
             clearVolumeKeys()
@@ -264,11 +267,11 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         hapticsEngine = LocalHapticsEngine(this).also { it.config = hapticsConfig }
-        gyroController = GyroSensorController(this) { delta ->
-            gyroDelta = delta
+        gyroController = GyroSensorController(this) { dx, dy ->
+            motionInputBridge.setGyroDelta(dx, dy)
         }
         tiltController = TiltSensorController(this) { steerX ->
-            tiltSteerXState.floatValue = steerX
+            motionInputBridge.setTiltSteerX(steerX)
         }
         shakeController = ShakeSensorController(this) { mask, eventTimeMs, isPressEdge ->
             shakePackedMask = mask
@@ -342,6 +345,7 @@ class MainActivity : ComponentActivity() {
                     bondedDevices = service?.getBondedDevices().orEmpty()
                     val nowConnected = connState is TransportConnectionState.Connected
                     if (wasConnected && !nowConnected) {
+                        surfaceResetBridge.requestReset()
                         clearActiveMotionOutputs(recenterTilt = true)
                         clearShakeAction()
                         clearVolumeKeys()
@@ -402,10 +406,10 @@ class MainActivity : ComponentActivity() {
                     tiltController.update(tiltSteeringConfig, active)
                     shakeController.update(shakeActionConfig, active)
                     if (!active || !effectiveGyro.enabled) {
-                        gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                        motionInputBridge.setGyroDelta(0f, 0f)
                     }
                     if (!active || !tiltSteeringConfig.enabled) {
-                        tiltSteerXState.floatValue = 0f
+                        motionInputBridge.setTiltSteerX(0f)
                     }
                     if (!active || !shakeActionConfig.enabled) {
                         shakePackedMask = 0
@@ -428,16 +432,16 @@ class MainActivity : ComponentActivity() {
                         transport = service,
                         haptics = hapticsEngine,
                         gyroConfig = gyroConfig,
-                        gyroDelta = gyroDelta,
+                        modifier = Modifier.fillMaxSize(),
                         tiltSteeringConfig = tiltSteeringConfig,
-                        tiltSteerX = tiltSteerXState.floatValue,
                         stickCurveConfig = stickCurveConfig,
                         triggerProfileConfig = triggerProfileConfig,
                         overlayOpacity = if (isPanelOpen || isEditing) GamepadProfile.MAX_OVERLAY_OPACITY else overlayOpacity,
+                        motionInputBridge = motionInputBridge,
                         hardwareInputBridge = hardwareInputBridge,
+                        surfaceResetBridge = surfaceResetBridge,
                         resetNonce = surfaceResetNonce,
-                        interactive = !isPanelOpen && !isEditing,
-                        modifier = Modifier.fillMaxSize()
+                        interactive = isWindowFocused && !isPanelOpen && !isEditing
                     )
 
                     if (isEditing) {
@@ -566,10 +570,10 @@ class MainActivity : ComponentActivity() {
                                     updatedTilt = tiltSteeringConfig.copy(enabled = false)
                                     tiltSteeringConfig = updatedTilt
                                     tiltController.release()
-                                    tiltSteerXState.floatValue = 0f
+                                    motionInputBridge.setTiltSteerX(0f)
                                 }
                                 if (!updated.enabled) {
-                                    gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                                    motionInputBridge.setGyroDelta(0f, 0f)
                                     service?.flushNeutral()
                                 }
                                 updateActiveProfileAndPersist {
@@ -583,11 +587,11 @@ class MainActivity : ComponentActivity() {
                                     updatedGyro = gyroConfig.copy(enabled = false)
                                     gyroConfig = updatedGyro
                                     gyroController.release()
-                                    gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
+                                    motionInputBridge.setGyroDelta(0f, 0f)
                                 }
                                 if (!updated.enabled) {
                                     tiltController.release()
-                                    tiltSteerXState.floatValue = 0f
+                                    motionInputBridge.setTiltSteerX(0f)
                                     service?.flushNeutral()
                                 }
                                 updateActiveProfileAndPersist {
@@ -596,7 +600,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRecenterTiltSteering = {
                                 tiltController.recenter()
-                                tiltSteerXState.floatValue = 0f
+                                motionInputBridge.setTiltSteerX(0f)
                                 hapticsEngine.playMenuConfirm()
                                 Toast.makeText(
                                     this@MainActivity,
@@ -657,10 +661,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onQuitApp = {
-                                gyroController.release()
-                                tiltController.release()
-                                clearShakeAction()
-                                clearVolumeKeys()
+                                neutralizeAllInputs(recenterTilt = false)
                                 service?.quitAndTeardown()
                                 if (isBound) {
                                     unbindService(serviceConnection)
@@ -671,13 +672,7 @@ class MainActivity : ComponentActivity() {
                             onActivePanelChanged = { panel ->
                                 isPanelOpen = panel != ActivePanel.NONE
                                 if (panel != ActivePanel.NONE) {
-                                    surfaceResetNonce++
-                                    gyroController.release()
-                                    tiltController.release()
-                                    clearShakeAction()
-                                    clearActiveMotionOutputs(recenterTilt = false)
-                                    clearVolumeKeys()
-                                    service?.flushNeutral()
+                                    neutralizeAllInputs(recenterTilt = false)
                                 }
                                 if (panel == ActivePanel.CONNECTION) {
                                     bondedDevices = service?.getBondedDevices().orEmpty()
@@ -976,12 +971,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun neutralizeAllInputs(recenterTilt: Boolean) {
+        // Synchronously stop pending touch/turbo/touchpad ticks and clear surface state first
+        surfaceResetBridge.requestReset()
         surfaceResetNonce++
+        // Clear volume keys before shake so shakeController.release() pushes combined mask 0 (no blip)
+        volumeReleaseHandler.removeCallbacks(releaseVolUpRunnable)
+        volumeReleaseHandler.removeCallbacks(releaseVolDownRunnable)
+        volumeKeyMapper.clear()
+        clearShakeAction()
         if (::gyroController.isInitialized) gyroController.release()
         if (::tiltController.isInitialized) tiltController.release()
-        clearShakeAction()
         clearActiveMotionOutputs(recenterTilt = recenterTilt)
-        clearVolumeKeys()
         hidService?.flushNeutral()
     }
 
@@ -1018,8 +1018,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearActiveMotionOutputs(recenterTilt: Boolean) {
-        gyroDelta = GyroAimMapper.GyroDelta(0f, 0f)
-        tiltSteerXState.floatValue = 0f
+        motionInputBridge.clear()
         if (recenterTilt && ::tiltController.isInitialized) {
             tiltController.recenter()
         }
@@ -1048,6 +1047,7 @@ class MainActivity : ComponentActivity() {
         pushCombinedHardwareMask(0L, false)
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -1091,13 +1091,7 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             enableImmersiveFullscreen()
         } else {
-            surfaceResetNonce++
-            if (::gyroController.isInitialized) gyroController.release()
-            if (::tiltController.isInitialized) tiltController.release()
-            clearShakeAction()
-            clearActiveMotionOutputs(recenterTilt = false)
-            clearVolumeKeys()
-            hidService?.flushNeutral()
+            neutralizeAllInputs(recenterTilt = false)
         }
     }
 
@@ -1106,31 +1100,20 @@ class MainActivity : ComponentActivity() {
         isResumed = false
         isWindowFocused = false
         exitLockGuard.reset()
-        surfaceResetNonce++
-        gyroController.release()
-        tiltController.release()
-        clearShakeAction()
-        clearActiveMotionOutputs(recenterTilt = false)
-        clearVolumeKeys()
-        hidService?.flushNeutral()
+        neutralizeAllInputs(recenterTilt = false)
     }
 
     override fun onStop() {
         super.onStop()
         isResumed = false
         isWindowFocused = false
-        gyroController.release()
-        tiltController.release()
-        clearShakeAction()
-        clearActiveMotionOutputs(recenterTilt = false)
-        clearVolumeKeys()
-        hidService?.flushNeutral()
+        neutralizeAllInputs(recenterTilt = false)
     }
 
     override fun onResume() {
         super.onResume()
         isResumed = true
-        isWindowFocused = true
+        isWindowFocused = hasWindowFocus()
     }
 
     override fun onDestroy() {

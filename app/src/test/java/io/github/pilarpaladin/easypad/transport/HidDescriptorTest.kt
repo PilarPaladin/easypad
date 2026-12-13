@@ -141,4 +141,27 @@ class HidDescriptorTest {
         assertTrue((buttons and (1 shl GamepadButton.L2.bitIndex)) != 0)
         assertTrue((buttons and (1 shl GamepadButton.R2.bitIndex)) != 0)
     }
+
+    @Test
+    fun nonFiniteAxesAndTriggersFallbackSafelyToNeutralWithoutCrashing() {
+        val out = ByteArray(HidDescriptor.REPORT_SIZE_BYTES)
+        val corrupted = GamepadState(
+            leftStickX = Float.NaN,
+            leftStickY = Float.POSITIVE_INFINITY,
+            rightStickX = Float.NEGATIVE_INFINITY,
+            rightStickY = Float.NaN,
+            leftTrigger = Float.NaN,
+            rightTrigger = Float.POSITIVE_INFINITY
+        )
+        HidDescriptor.encode(corrupted, out)
+        assertEquals(128, out[0].toInt() and 0xFF)
+        assertEquals(128, out[1].toInt() and 0xFF)
+        assertEquals(128, out[2].toInt() and 0xFF)
+        assertEquals(128, out[3].toInt() and 0xFF)
+        assertEquals(0, out[4].toInt() and 0xFF)
+        assertEquals(0, out[5].toInt() and 0xFF)
+        assertFalse(HidDescriptor.isTriggerDigitallyPressed(Float.NaN))
+        assertFalse(HidDescriptor.isTriggerDigitallyPressed(Float.POSITIVE_INFINITY))
+        assertEquals(0, HidDescriptor.encodeTrigger(Float.NEGATIVE_INFINITY))
+    }
 }

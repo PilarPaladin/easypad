@@ -51,6 +51,46 @@ class CustomControlsRouterTest {
     }
 
     @Test
+    fun comboButton_duplicateEntriesValidateDistinctCountConsistentWithEffectiveButtons() {
+        val router = TouchRouter()
+        // Two identical buttons -> only 1 distinct button -> falls back to DEFAULT_COMBO_BUTTONS (L1 + R1)
+        val duplicateCombo = ResolvedControl(
+            ControlElement.ComboButton(
+                id = "combo_dup",
+                cx = 0.3f, cy = 0.5f, width = 0.2f, height = 0.1f,
+                buttons = listOf(GamepadButton.SOUTH, GamepadButton.SOUTH),
+                label = "Dup"
+            ),
+            cx = 300f, cy = 400f, width = 200f, height = 100f
+        )
+        // Duplicate entry alongside a second distinct button -> 2 distinct buttons (SOUTH + R2)
+        val validWithDup = ResolvedControl(
+            ControlElement.ComboButton(
+                id = "combo_valid_dup",
+                cx = 0.7f, cy = 0.5f, width = 0.2f, height = 0.1f,
+                buttons = listOf(GamepadButton.SOUTH, GamepadButton.SOUTH, GamepadButton.R2),
+                label = "A+RT"
+            ),
+            cx = 900f, cy = 400f, width = 200f, height = 100f
+        )
+        router.setControls(listOf(duplicateCombo, validWithDup), 1920f, 1080f)
+
+        assertTrue(router.onPointerDown(0, 300f, 400f, nowUptimeMs = 100L))
+        assertTrue(router.currentState.isPressed(GamepadButton.L1))
+        assertTrue(router.currentState.isPressed(GamepadButton.R1))
+        assertFalse(router.currentState.isPressed(GamepadButton.SOUTH))
+        router.onPointerUp(0, nowUptimeMs = 150L)
+
+        assertTrue(router.onPointerDown(1, 900f, 400f, nowUptimeMs = 200L))
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.R2))
+        assertEquals(1f, router.currentState.rightTrigger, 0.001f)
+        router.onPointerUp(1, nowUptimeMs = 250L)
+        assertEquals(0, router.currentState.buttonsMask)
+        assertEquals(0f, router.currentState.rightTrigger, 0.001f)
+    }
+
+    @Test
     fun sharedButtonBitCoexistence_comboAndTurboNeverDropOrStickRegularButton() {
         val router = TouchRouter()
         val regularA = ResolvedControl(
