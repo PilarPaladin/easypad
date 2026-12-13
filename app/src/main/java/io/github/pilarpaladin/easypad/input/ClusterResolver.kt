@@ -53,14 +53,7 @@ object ClusterResolver {
             val mx = centerX + m.relX * widthPx
             val my = centerY + m.relY * heightPx
             val dist = hypot(px - mx, py - my)
-            val contained = if (m.isRectangularMember()) {
-                val hw = (m.relWidth?.let { it * widthPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
-                val hh = (m.relHeight?.let { it * heightPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
-                px in (mx - hw)..(mx + hw) && py in (my - hh)..(my + hh)
-            } else {
-                val r = m.relRadius * minDim
-                dist <= r
-            }
+            val contained = isPointInMember(px, py, mx, my, widthPx, heightPx, minDim, m, dist)
 
             if (contained && dist < bestContainedDist) {
                 bestContainedDist = dist
@@ -72,6 +65,56 @@ object ClusterResolver {
             }
         }
         return if (bestContainedIdx >= 0) bestContainedIdx else bestNearestIdx
+    }
+
+    /**
+     * Zero-allocation hit test checking whether ([px], [py]) lies inside at least one cluster member's
+     * rendered bounds so taps in empty bounding-box space outside visible buttons do not phantom-press.
+     */
+    fun containsAnyMember(
+        px: Float,
+        py: Float,
+        centerX: Float,
+        centerY: Float,
+        widthPx: Float,
+        heightPx: Float,
+        members: List<ClusterMember>
+    ): Boolean {
+        if (members.isEmpty()) return false
+        val minDim = minOf(widthPx, heightPx)
+        for (i in members.indices) {
+            val m = members[i]
+            val mx = centerX + m.relX * widthPx
+            val my = centerY + m.relY * heightPx
+            val dist = hypot(px - mx, py - my)
+            if (isPointInMember(px, py, mx, my, widthPx, heightPx, minDim, m, dist)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isPointInMember(
+        px: Float,
+        py: Float,
+        mx: Float,
+        my: Float,
+        widthPx: Float,
+        heightPx: Float,
+        minDim: Float,
+        m: ClusterMember,
+        dist: Float
+    ): Boolean {
+        return if (m.isRectangularMember()) {
+            val hw = (m.relWidth?.let { it * widthPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
+            val hh = (m.relHeight?.let { it * heightPx } ?: (m.relRadius * 2f * minDim)) * 0.5f
+            px in (mx - hw)..(mx + hw) && py in (my - hh)..(my + hh)
+        } else {
+            val mw = m.relWidth?.let { it * widthPx } ?: (m.relRadius * 2f * minDim)
+            val mh = m.relHeight?.let { it * heightPx } ?: (m.relRadius * 2f * minDim)
+            val r = minOf(mw, mh) * 0.5f
+            dist <= r
+        }
     }
 
     /**

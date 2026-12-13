@@ -77,4 +77,33 @@ class ClusterResolverTest {
         assertEquals(HatDirection.WEST, ClusterResolver.resolveDpadCross(30f, 100f, cx, cy, r))
         assertEquals(HatDirection.NORTH_WEST, ClusterResolver.resolveDpadCross(50f, 50f, cx, cy, r))
     }
+
+    @Test
+    fun containsAnyMemberMatchesRenderedCirclesAndRectanglesOnly() {
+        val face = BuiltInPresets.XBOX.controls
+            .filterIsInstance<ControlElement.Cluster>()
+            .first { it.id == "face_cluster" }
+        val cx = 500f
+        val cy = 500f
+        val w = 320f
+        val h = 320f
+
+        // Inside South button circle -> true
+        val southY = cy + 0.32f * h
+        org.junit.Assert.assertTrue(ClusterResolver.containsAnyMember(cx, southY, cx, cy, w, h, face.members))
+
+        // Just outside South button circle (radius = 0.17 * 320 = 54.4px) -> false
+        org.junit.Assert.assertFalse(ClusterResolver.containsAnyMember(cx, southY + 56f, cx, cy, w, h, face.members))
+
+        // Empty outer corners & center gap -> false
+        org.junit.Assert.assertFalse(ClusterResolver.containsAnyMember(cx + 150f, cy + 150f, cx, cy, w, h, face.members))
+        org.junit.Assert.assertFalse(ClusterResolver.containsAnyMember(cx, cy, cx, cy, w, h, face.members))
+
+        // Rectangular member (shoulder cluster): inside rect -> true, outside rect -> false
+        val shoulder = io.github.pilarpaladin.easypad.ui.editor.EditorGeometry
+            .createGroupControls("shoulder_left_stacked", asCluster = true, 1920f, 1080f)
+            .single() as ControlElement.Cluster
+        org.junit.Assert.assertTrue(ClusterResolver.containsAnyMember(200f, 140f, 200f, 200f, 200f, 220f, shoulder.members))
+        org.junit.Assert.assertFalse(ClusterResolver.containsAnyMember(200f, 200f, 200f, 200f, 200f, 220f, shoulder.members))
+    }
 }

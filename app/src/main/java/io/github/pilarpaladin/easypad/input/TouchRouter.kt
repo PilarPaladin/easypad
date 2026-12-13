@@ -44,9 +44,12 @@ data class ResolvedControl(
                 }
             }
             is ControlElement.Dpad, is ControlElement.DpadButton,
-            is ControlElement.Trigger, is ControlElement.Cluster -> {
+            is ControlElement.Trigger -> {
                 px in (cx - width * 0.5f)..(cx + width * 0.5f) &&
                     py in (cy - height * 0.5f)..(cy + height * 0.5f)
+            }
+            is ControlElement.Cluster -> {
+                ClusterResolver.containsAnyMember(px, py, cx, cy, width, height, element.members)
             }
         }
     }

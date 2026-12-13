@@ -154,4 +154,39 @@ class TouchRouterTest {
         assertTrue(router.isControlActive(2))
         assertFalse(router.isControlActive(3))
     }
+
+    @Test
+    fun tappingOutsideVisibleClusterButtonsDoesNotTriggerPhantomPress() {
+        val router = TouchRouter()
+        val face = io.github.pilarpaladin.easypad.model.BuiltInPresets.XBOX.controls
+            .filterIsInstance<ControlElement.Cluster>()
+            .first { it.id == "face_cluster" }
+        val center = io.github.pilarpaladin.easypad.model.BuiltInPresets.XBOX.controls
+            .filterIsInstance<ControlElement.Cluster>()
+            .first { it.id == "center_cluster" }
+
+        val rcFace = ResolvedControl(face, cx = 800f, cy = 400f, width = 320f, height = 320f)
+        val rcCenter = ResolvedControl(center, cx = 400f, cy = 200f, width = 300f, height = 220f)
+        router.setControls(listOf(rcFace, rcCenter), 1920f, 1080f)
+
+        // Empty outer corners of face_cluster bounding box (inside box, outside all 4 button circles)
+        assertFalse(router.onPointerDown(0, 800f + 145f, 400f + 145f))
+        assertFalse(router.onPointerDown(1, 800f - 145f, 400f - 145f))
+        // Dead center of face_cluster (gap outside all 4 button circles) on initial tap
+        assertFalse(router.onPointerDown(2, 800f, 400f))
+        assertEquals(GamepadState.NEUTRAL, router.currentState)
+
+        // Empty bottom-left and bottom-right corners of center_cluster
+        assertFalse(router.onPointerDown(3, 400f - 130f, 200f + 95f))
+        assertFalse(router.onPointerDown(4, 400f + 130f, 200f + 95f))
+        assertEquals(GamepadState.NEUTRAL, router.currentState)
+
+        // Tapping directly inside South button still works and rolls across gap to East
+        val southY = 400f + 0.32f * 320f
+        assertTrue(router.onPointerDown(5, 800f, southY))
+        assertTrue(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.onPointerMove(5, 800f + 0.32f * 320f, 400f))
+        assertFalse(router.currentState.isPressed(GamepadButton.SOUTH))
+        assertTrue(router.currentState.isPressed(GamepadButton.EAST))
+    }
 }
