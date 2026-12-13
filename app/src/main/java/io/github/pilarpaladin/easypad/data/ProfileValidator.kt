@@ -1,5 +1,6 @@
 package io.github.pilarpaladin.easypad.data
 
+import io.github.pilarpaladin.easypad.input.TouchRouter
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.ControlElement
 import io.github.pilarpaladin.easypad.model.GamepadLayout
@@ -17,7 +18,7 @@ object ProfileValidator {
     private const val MAX_CONTROL_SIZE = 1.0f
     private const val MIN_THROW_RADIUS = 0.05f
     private const val MAX_THROW_RADIUS = 0.35f
-    private const val MAX_CONTROLS_PER_LAYOUT = 128
+    const val MAX_CONTROLS_PER_LAYOUT = TouchRouter.MAX_CONTROLS
 
     private val COPY_SUFFIX_REGEX = Regex("""\s+Copy(?:\s+\d+)?$""", RegexOption.IGNORE_CASE)
 
@@ -112,13 +113,7 @@ object ProfileValidator {
 
         val sanitizedTriggerProfile = TriggerProfileConfig(
             leftMode = profile.triggerProfileConfig.leftMode,
-            rightMode = profile.triggerProfileConfig.rightMode,
-            hairTriggerThreshold = clampFinite(
-                value = profile.triggerProfileConfig.hairTriggerThreshold,
-                min = TriggerProfileConfig.MIN_HAIR_TRIGGER_THRESHOLD,
-                max = TriggerProfileConfig.MAX_HAIR_TRIGGER_THRESHOLD,
-                fallback = TriggerProfileConfig.DEFAULT_HAIR_TRIGGER_THRESHOLD
-            )
+            rightMode = profile.triggerProfileConfig.rightMode
         )
 
         val sanitizedShake = ShakeActionConfig(
@@ -320,11 +315,15 @@ object ProfileValidator {
             .replace(COPY_SUFFIX_REGEX, "")
             .ifEmpty { "Profile" }
         val existingLower = existingNames.mapTo(HashSet()) { it.trim().lowercase() }
-        val firstCandidate = "$base Copy".take(GamepadProfile.MAX_NAME_LENGTH)
+        val firstSuffix = " Copy"
+        val firstPrefix = base.take((GamepadProfile.MAX_NAME_LENGTH - firstSuffix.length).coerceAtLeast(1)).trimEnd()
+        val firstCandidate = firstPrefix + firstSuffix
         if (firstCandidate.lowercase() !in existingLower) return firstCandidate
         var n = 2
         while (true) {
-            val candidate = "$base Copy $n".take(GamepadProfile.MAX_NAME_LENGTH)
+            val suffix = " Copy $n"
+            val prefix = base.take((GamepadProfile.MAX_NAME_LENGTH - suffix.length).coerceAtLeast(1)).trimEnd()
+            val candidate = prefix + suffix
             if (candidate.lowercase() !in existingLower) return candidate
             n++
         }

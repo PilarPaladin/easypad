@@ -14,9 +14,11 @@ import io.github.pilarpaladin.easypad.model.TriggerMode
 import io.github.pilarpaladin.easypad.model.VolumeButtonConfig
 import io.github.pilarpaladin.easypad.model.VolumeButtonTarget
 import io.github.pilarpaladin.easypad.storage.LayoutJsonCodec
+import io.github.pilarpaladin.easypad.storage.ProfileStorePreferenceDecoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -80,8 +82,7 @@ class ProfileJsonCodecTest {
             ),
             triggerProfileConfig = TriggerProfileConfig(
                 leftMode = TriggerMode.PROGRESSIVE,
-                rightMode = TriggerMode.DIGITAL,
-                hairTriggerThreshold = 0.25f
+                rightMode = TriggerMode.DIGITAL
             ),
             shakeActionConfig = ShakeActionConfig(
                 enabled = true,
@@ -226,7 +227,9 @@ class ProfileJsonCodecTest {
         assertEquals(StickCurveConfig.MAX_INNER_DEADZONE, profile.stickCurveConfig.rightDeadzone, 0.001f)
         assertEquals(StickCurveConfig.MIN_OUTER_DEADZONE, profile.stickCurveConfig.leftOuterDeadzone, 0.001f)
         assertEquals(StickCurveConfig.MAX_OUTER_DEADZONE, profile.stickCurveConfig.rightOuterDeadzone, 0.001f)
-        assertEquals(TriggerProfileConfig.MAX_HAIR_TRIGGER_THRESHOLD, profile.triggerProfileConfig.hairTriggerThreshold, 0.001f)
+        // Legacy "hairTriggerThreshold" field is safely ignored via ignoreUnknownKeys = true
+        assertEquals(TriggerMode.DIGITAL, profile.triggerProfileConfig.leftMode)
+        assertEquals(TriggerMode.PROGRESSIVE, profile.triggerProfileConfig.rightMode)
         assertEquals(ShakeActionConfig.MAX_THRESHOLD_G, profile.shakeActionConfig.thresholdG, 0.001f)
         assertEquals(GamepadProfile.MIN_OVERLAY_OPACITY, profile.overlayOpacity, 0.001f)
     }
@@ -291,5 +294,27 @@ class ProfileJsonCodecTest {
         assertEquals("p2", decoded.activeProfileId)
         assertEquals(2, decoded.profiles.size)
         assertTrue(decoded.activeProfile()!!.tiltSteeringConfig.enabled)
+    }
+
+    @Test
+    fun corruptStoredProfilesJsonSetsCorruptFlagAndPreservesRawStringWithoutWiping() {
+        val rawCorrupt = "{ \"schemaVersion\": 1, \"profiles\": [ BROKEN JSON"
+
+        val corruptResult = ProfileStorePreferenceDecoder.decode(
+            rawProfilesJson = rawCorrupt,
+            rawActiveProfileId = "p2"
+        )
+        assertTrue(corruptResult.corruptDetected)
+        assertNull(corruptResult.storeState)
+        assertEquals(rawCorrupt, corruptResult.corruptRawJson)
+
+        // Fresh install (null preference) is NOT flagged as corrupt
+        val absentResult = ProfileStorePreferenceDecoder.decode(
+            rawProfilesJson = null,
+            rawActiveProfileId = null
+        )
+        assertFalse(absentResult.corruptDetected)
+        assertNull(absentResult.storeState)
+        assertNull(absentResult.corruptRawJson)
     }
 }

@@ -1,5 +1,6 @@
 package io.github.pilarpaladin.easypad.storage
 
+import io.github.pilarpaladin.easypad.data.ProfileValidator
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,8 @@ data class LayoutExportPayload(
 )
 
 object LayoutJsonCodec {
+    private const val MAX_IMPORT_CHARS = 2 * 1024 * 1024 // 2 MB safety ceiling
+
     val json = Json {
         prettyPrint = true
         encodeDefaults = true
@@ -52,6 +55,8 @@ object LayoutJsonCodec {
 
     fun decodeExport(raw: String): Result<GamepadLayout> = runCatching {
         val trimmed = raw.trim()
+        require(trimmed.isNotEmpty()) { "Import file is empty." }
+        require(trimmed.length <= MAX_IMPORT_CHARS) { "Import file exceeds 2 MB size limit." }
         // Support importing either a wrapped LayoutExportPayload or a direct GamepadLayout JSON
         val parsed = runCatching {
             json.decodeFromString<LayoutExportPayload>(trimmed).layout
@@ -61,11 +66,8 @@ object LayoutJsonCodec {
         sanitizeUserLayout(parsed)
     }
 
-    fun sanitizeUserLayout(layout: GamepadLayout): GamepadLayout = layout.copy(
-        isBuiltIn = false,
-        name = layout.name.trim().ifEmpty { "Custom Layout" },
-        opacity = GamepadLayout.clampOpacity(layout.opacity)
-    )
+    fun sanitizeUserLayout(layout: GamepadLayout): GamepadLayout =
+        ProfileValidator.sanitizeLayout(layout)
 }
 
 /**

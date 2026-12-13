@@ -235,6 +235,35 @@ class ProfileManagerTest {
     }
 
     @Test
+    fun duplicateProfile_maxLength60CharNameTerminatesWithUniqueBoundedNames() {
+        val longName = "A".repeat(GamepadProfile.MAX_NAME_LENGTH)
+        val initial = ProfileStoreState(
+            activeProfileId = "p_long",
+            profiles = listOf(
+                GamepadProfile(id = GamepadProfile.DEFAULT_PROFILE_ID, name = "Default", updatedAt = 1L),
+                GamepadProfile(id = "p_long", name = longName, updatedAt = 2L)
+            )
+        )
+
+        val (state1, copy1) = ProfileManager.duplicateProfile(initial, "p_long", nowMs = 3L)!!
+        assertTrue("First copy name must be <= 60 chars", copy1.name.length <= GamepadProfile.MAX_NAME_LENGTH)
+        assertNotEquals(longName, copy1.name)
+        assertTrue(copy1.name.endsWith(" Copy"))
+
+        val (state2, copy2) = ProfileManager.duplicateProfile(state1, "p_long", nowMs = 4L)!!
+        assertTrue("Second copy name must be <= 60 chars", copy2.name.length <= GamepadProfile.MAX_NAME_LENGTH)
+        assertNotEquals(longName, copy2.name)
+        assertNotEquals(copy1.name, copy2.name)
+        assertTrue(copy2.name.endsWith(" Copy 2"))
+
+        // Duplicating the already-copied 60-char profile also terminates cleanly with unique Copy 3
+        val (_, copy3) = ProfileManager.duplicateProfile(state2, copy1.id, nowMs = 5L)!!
+        assertTrue("Third copy name must be <= 60 chars", copy3.name.length <= GamepadProfile.MAX_NAME_LENGTH)
+        assertTrue(copy3.name.endsWith(" Copy 3"))
+        assertEquals(4, setOf(longName, copy1.name, copy2.name, copy3.name).size)
+    }
+
+    @Test
     fun importProfiles_regeneratesCollidingIdsAndIsolatesCustomLayouts() {
         val initial = ProfileManager.migrateIfNeeded(null, LegacySettingsSnapshot(), nowMs = 1L).state
         val collidingImport = GamepadProfile(

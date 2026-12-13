@@ -32,7 +32,9 @@ data class PersistedAppSettings(
     val volumeButtonConfig: VolumeButtonConfig = VolumeButtonConfig(),
     val hapticsConfig: HapticsConfig = HapticsConfig(),
     val editorGridSnap: Boolean = true,
-    val profileStoreState: ProfileStoreState? = null
+    val profileStoreState: ProfileStoreState? = null,
+    val corruptProfilesJsonDetected: Boolean = false,
+    val corruptProfilesRawJson: String? = null
 ) {
     fun toLegacySnapshot(): LegacySettingsSnapshot = LegacySettingsSnapshot(
         activeLayoutId = activeLayoutId,
@@ -41,6 +43,47 @@ data class PersistedAppSettings(
         volumeButtonConfig = volumeButtonConfig,
         hapticsConfig = hapticsConfig
     )
+}
+
+/**
+ * Pure-Kotlin decoder for stored `profiles_store_json_v1` preference strings so corrupt JSON
+ * is distinguished from first-run absence and never silently overwritten on launch.
+ */
+data class DecodedProfileStorePreference(
+    val storeState: ProfileStoreState?,
+    val corruptDetected: Boolean,
+    val corruptRawJson: String?
+)
+
+object ProfileStorePreferenceDecoder {
+    fun decode(
+        rawProfilesJson: String?,
+        rawActiveProfileId: String?
+    ): DecodedProfileStorePreference {
+        if (rawProfilesJson == null) {
+            return DecodedProfileStorePreference(
+                storeState = null,
+                corruptDetected = false,
+                corruptRawJson = null
+            )
+        }
+        val decoded = ProfileJsonCodec.decodeStore(rawProfilesJson).getOrNull()
+            ?: return DecodedProfileStorePreference(
+                storeState = null,
+                corruptDetected = true,
+                corruptRawJson = rawProfilesJson
+            )
+        val resolved = if (!rawActiveProfileId.isNullOrBlank() && decoded.profiles.any { it.id == rawActiveProfileId }) {
+            decoded.copy(activeProfileId = rawActiveProfileId)
+        } else {
+            decoded
+        }
+        return DecodedProfileStorePreference(
+            storeState = resolved,
+            corruptDetected = false,
+            corruptRawJson = null
+        )
+    }
 }
 
 class AppPreferences(private val context: Context) {
@@ -65,6 +108,7 @@ class AppPreferences(private val context: Context) {
     private val keyHapticsTriggerShakeTicks = booleanPreferencesKey("haptics_trigger_shake_ticks")
     private val keyEditorGridSnap = booleanPreferencesKey("editor_grid_snap")
     private val keyProfilesStoreJson = stringPreferencesKey("profiles_store_json_v1")
+    private val keyProfilesStoreCorruptBackup = stringPreferencesKey("profiles_store_json_v1_corrupt_bak")
     private val keyActiveProfileId = stringPreferencesKey("active_profile_id_v1")
 
     val settingsFlow: Flow<PersistedAppSettings> = context.easyPadDataStore.data.map { prefs ->
@@ -109,15 +153,10 @@ class AppPreferences(private val context: Context) {
 
         val rawProfilesJson = prefs[keyProfilesStoreJson]
         val rawActiveProfileId = prefs[keyActiveProfileId]
-        val decodedProfileStore = rawProfilesJson?.let { raw ->
-            ProfileJsonCodec.decodeStore(raw).getOrNull()?.let { store ->
-                if (!rawActiveProfileId.isNullOrBlank() && store.profiles.any { it.id == rawActiveProfileId }) {
-                    store.copy(activeProfileId = rawActiveProfileId)
-                } else {
-                    store
-                }
-            }
-        }
+        val decodedProfiles = ProfileStorePreferenceDecoder.decode(
+            rawProfilesJson = rawProfilesJson,
+            rawActiveProfileId = rawActiveProfileId
+        )
 
         PersistedAppSettings(
             activeLayoutId = prefs[keyActiveLayoutId] ?: BuiltInPresets.XBOX.id,
@@ -151,57 +190,10 @@ class AppPreferences(private val context: Context) {
                 triggerFullAndShakeTicks = prefs[keyHapticsTriggerShakeTicks] ?: true
             ),
             editorGridSnap = prefs[keyEditorGridSnap] ?: true,
-            profileStoreState = decodedProfileStore
+            profileStoreState = decodedProfiles.storeState,
+            corruptProfilesJsonDetected = decodedProfiles.corruptDetected,
+            corruptProfilesRawJson = decodedProfiles.corruptRawJson
         )
-    }
-
-    suspend fun setActiveLayoutId(id: String) {
-        context.easyPadDataStore.edit { it[keyActiveLayoutId] = id }
-    }
-
-    suspend fun setGyroConfig(config: GyroConfig) {
-        context.easyPadDataStore.edit {
-            it[keyGyroEnabled] = config.enabled
-            it[keyGyroStick] = config.targetStick.name
-            it[keyGyroSensitivity] = config.sensitivity
-            it[keyGyroInvertY] = config.invertY
-            if (config.enabled) {
-                it[keyTiltEnabled] = false
-            }
-        }
-    }
-
-    suspend fun setTiltSteeringConfig(config: TiltSteeringConfig) {
-        context.easyPadDataStore.edit {
-            it[keyTiltEnabled] = config.enabled
-            it[keyTiltBlendMode] = config.blendMode.name
-            it[keyTiltStick] = config.targetStick.name
-            it[keyTiltMaxAngleDeg] = config.maxAngleDeg.coerceIn(
-                TiltSteeringConfig.MIN_MAX_ANGLE_DEG,
-                TiltSteeringConfig.MAX_MAX_ANGLE_DEG
-            )
-            it[keyTiltDeadzoneDeg] = config.deadzoneDeg.coerceIn(0f, 10f)
-            it[keyTiltInvertAxis] = config.invertAxis
-            if (config.enabled) {
-                it[keyGyroEnabled] = false
-            }
-        }
-    }
-
-    suspend fun setVolumeButtonConfig(config: VolumeButtonConfig) {
-        context.easyPadDataStore.edit {
-            it[keyVolumeEnabled] = config.enabled
-            it[keyVolumeUpTarget] = config.volumeUpTarget.name
-            it[keyVolumeDownTarget] = config.volumeDownTarget.name
-        }
-    }
-
-    suspend fun setHapticsConfig(config: HapticsConfig) {
-        context.easyPadDataStore.edit {
-            it[keyHapticsEnabled] = config.enabled
-            it[keyHapticsStrength] = config.strength.name
-            it[keyHapticsAnalogTicks] = config.analogRimAndTriggerTicks
-        }
     }
 
     suspend fun setEditorGridSnap(enabled: Boolean) {
@@ -212,6 +204,9 @@ class AppPreferences(private val context: Context) {
      * Atomically writes the profile store, activeProfileId, and all active controller
      * settings in a single DataStore transaction so partial writes or racing collectors
      * can never leave preferences inconsistent.
+     *
+     * If existing `profiles_store_json_v1` on disk is corrupt, preserves it under
+     * `profiles_store_json_v1_corrupt_bak` in the same transaction before overwriting.
      */
     suspend fun saveProfileStoreAtomically(
         store: ProfileStoreState,
@@ -225,6 +220,10 @@ class AppPreferences(private val context: Context) {
         val haptics = activeProfile.hapticsConfig
 
         context.easyPadDataStore.edit { prefs ->
+            val existingRaw = prefs[keyProfilesStoreJson]
+            if (existingRaw != null && ProfileJsonCodec.decodeStore(existingRaw).isFailure) {
+                prefs[keyProfilesStoreCorruptBackup] = existingRaw
+            }
             prefs[keyProfilesStoreJson] = encodedStore
             prefs[keyActiveProfileId] = store.activeProfileId
 

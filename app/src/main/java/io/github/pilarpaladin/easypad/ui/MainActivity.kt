@@ -25,9 +25,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,9 +51,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.github.pilarpaladin.easypad.BuildConfig
 import io.github.pilarpaladin.easypad.data.GamepadProfile
 import io.github.pilarpaladin.easypad.data.ProfileImportResult
 import io.github.pilarpaladin.easypad.data.ProfileJsonCodec
@@ -127,6 +133,8 @@ class MainActivity : ComponentActivity() {
     private var isWindowFocused by mutableStateOf(true)
     private var isPanelOpen by mutableStateOf(false)
     private var isBound = false
+    private var isHydrated by mutableStateOf(false)
+    private var corruptProfilesNotice by mutableStateOf<String?>(null)
 
     private val exitLockGuard = ExitLockGuard()
 
@@ -221,16 +229,19 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             runCatching {
-                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("Empty file")
+                val raw = readBoundedUtf8Text(uri)
                 val imported = layoutRepository.importLayoutJson(raw).getOrThrow()
                 activeLayout = imported
                 editingLayout = imported
                 syncActiveLayoutToProfile(imported)
                 neutralizeAllInputs(recenterTilt = false)
                 Toast.makeText(this, "Imported ${imported.name}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Invalid EasyPad layout JSON", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    this,
+                    "Import failed: ${err.message ?: "Invalid EasyPad layout JSON"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -297,11 +308,7 @@ class MainActivity : ComponentActivity() {
         isBound = true
         startService(serviceIntent)
 
-        val versionName = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
-        } catch (_: Throwable) {
-            "0.1.0"
-        }
+        val versionName = BuildConfig.VERSION_NAME
 
         setContent {
             MaterialTheme {
@@ -335,7 +342,12 @@ class MainActivity : ComponentActivity() {
                         profile = activeProfile,
                         neutralize = false
                     )
-                    if (migration.migratedFromLegacy) {
+                    isHydrated = true
+                    if (saved.corruptProfilesJsonDetected) {
+                        // Non-destructive fallback: never overwrite unreadable stored profile JSON on launch
+                        corruptProfilesNotice =
+                            "Saved profiles could not be read and fell back to Default. A backup will be saved before writing changes."
+                    } else if (migration.migratedFromLegacy) {
                         enqueueProfilePersist(migration.state, activeProfile)
                     }
                 }
@@ -651,7 +663,7 @@ class MainActivity : ComponentActivity() {
                             onMenuConfirmHaptic = { hapticsEngine.playMenuConfirm() },
                             onOpenGitHub = {
                                 try {
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                                    startActivity(Intent(Intent.ACTION_VIEW, GITHUB_REPO_URL.toUri()))
                                 } catch (_: ActivityNotFoundException) {
                                     Toast.makeText(
                                         this@MainActivity,
@@ -701,7 +713,36 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (showExitLockPill && !isPanelOpen && !isEditing) {
+                    corruptProfilesNotice?.let { notice ->
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp, vertical = 18.dp)
+                                .widthIn(max = 560.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xEE3A2E1B))
+                                .border(1.dp, Color(0xFF8C6D32), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = notice,
+                                color = Color(0xFFFFE0A3),
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Dismiss",
+                                color = Color(0xFF8AB4F8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { corruptProfilesNotice = null }
+                            )
+                        }
+                    }
+
+                    if (showExitLockPill && !isPanelOpen && !isEditing && corruptProfilesNotice == null) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -814,24 +855,26 @@ class MainActivity : ComponentActivity() {
         }
     )
 
-    private fun handleProfileOrLayoutImport(uri: Uri) {
-        val rawResult = runCatching {
-            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                val buffer = CharArray(8192)
-                val sb = StringBuilder()
-                var total = 0
-                while (true) {
-                    val read = reader.read(buffer)
-                    if (read < 0) break
-                    total += read
-                    if (total > 2 * 1024 * 1024) {
-                        throw IllegalArgumentException("Import file exceeds 2 MB size limit.")
-                    }
-                    sb.append(buffer, 0, read)
+    private fun readBoundedUtf8Text(uri: Uri, maxChars: Int = MAX_IMPORT_CHARS): String {
+        return contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+            val buffer = CharArray(8192)
+            val sb = StringBuilder()
+            var total = 0
+            while (true) {
+                val read = reader.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxChars) {
+                    throw IllegalArgumentException("Import file exceeds 2 MB size limit.")
                 }
-                sb.toString()
-            } ?: throw IllegalArgumentException("Unable to read selected file.")
-        }
+                sb.append(buffer, 0, read)
+            }
+            sb.toString()
+        } ?: throw IllegalArgumentException("Unable to read selected file.")
+    }
+
+    private fun handleProfileOrLayoutImport(uri: Uri) {
+        val rawResult = runCatching { readBoundedUtf8Text(uri) }
 
         val raw = rawResult.getOrElse { err ->
             Toast.makeText(this, "Import failed: ${err.message ?: "read error"}", Toast.LENGTH_LONG).show()
@@ -920,6 +963,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateActiveProfileAndPersist(transform: (GamepadProfile) -> GamepadProfile) {
+        if (!isHydrated) return
         val updatedStore = ProfileManager.updateActiveProfile(profileStore, transform = transform)
         profileStore = updatedStore
         updatedStore.activeProfile()?.let { enqueueProfilePersist(updatedStore, it) }
@@ -930,6 +974,7 @@ class MainActivity : ComponentActivity() {
         profile: GamepadProfile,
         neutralize: Boolean
     ) {
+        if (!isHydrated) return
         applyProfileToMemory(newStore, profile, neutralize)
         enqueueProfilePersist(newStore, profile)
     }
@@ -967,6 +1012,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enqueueProfilePersist(store: ProfileStoreState, activeProfile: GamepadProfile) {
+        if (!isHydrated) return
         persistenceChannel.trySend(store to activeProfile)
     }
 
@@ -1005,7 +1051,6 @@ class MainActivity : ComponentActivity() {
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_CONNECT)
-                add(Manifest.permission.BLUETOOTH_SCAN)
                 add(Manifest.permission.BLUETOOTH_ADVERTISE)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1141,5 +1186,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val GITHUB_REPO_URL = "https://github.com/PilarPaladin/easypad"
+        private const val MAX_IMPORT_CHARS = 2 * 1024 * 1024
     }
 }

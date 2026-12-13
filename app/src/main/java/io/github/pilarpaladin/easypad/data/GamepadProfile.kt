@@ -55,17 +55,10 @@ data class StickCurveConfig(
 @Serializable
 data class TriggerProfileConfig(
     val leftMode: TriggerMode = TriggerMode.DIGITAL,
-    val rightMode: TriggerMode = TriggerMode.DIGITAL,
-    val hairTriggerThreshold: Float = DEFAULT_HAIR_TRIGGER_THRESHOLD
+    val rightMode: TriggerMode = TriggerMode.DIGITAL
 ) {
     fun modeFor(side: TriggerSide): TriggerMode =
         if (side == TriggerSide.LEFT) leftMode else rightMode
-
-    companion object {
-        const val MIN_HAIR_TRIGGER_THRESHOLD = 0.05f
-        const val MAX_HAIR_TRIGGER_THRESHOLD = 0.95f
-        const val DEFAULT_HAIR_TRIGGER_THRESHOLD = 0.5f
-    }
 }
 
 @Serializable

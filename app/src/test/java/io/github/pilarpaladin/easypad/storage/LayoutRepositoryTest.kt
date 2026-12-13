@@ -1,9 +1,13 @@
 package io.github.pilarpaladin.easypad.storage
 
+import io.github.pilarpaladin.easypad.input.TouchRouter
 import io.github.pilarpaladin.easypad.model.BuiltInPresets
+import io.github.pilarpaladin.easypad.model.ControlElement
+import io.github.pilarpaladin.easypad.model.GamepadButton
 import io.github.pilarpaladin.easypad.model.GamepadLayout
 import io.github.pilarpaladin.easypad.model.GlyphStyle
 import io.github.pilarpaladin.easypad.model.LayoutTheme
+import io.github.pilarpaladin.easypad.model.StickSide
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -171,5 +175,96 @@ class LayoutRepositoryTest {
         } finally {
             repo.close()
         }
+    }
+
+    @Test
+    fun layoutImportSanitizesInvalidControlFieldsAndCapsControlsAt64() {
+        val rawControls = buildList {
+            add(
+                ControlElement.Stick(
+                    id = " ",
+                    cx = -5.0f,
+                    cy = 9.0f,
+                    width = 0.001f,
+                    height = 50.0f,
+                    side = StickSide.LEFT,
+                    throwRadius = 9.0f,
+                    deadzone = 0.99f
+                )
+            )
+            add(
+                ControlElement.TurboButton(
+                    id = "turbo_bad",
+                    cx = 0.5f,
+                    cy = 0.5f,
+                    width = 0.12f,
+                    height = 0.12f,
+                    button = GamepadButton.SOUTH,
+                    rateHz = 500,
+                    label = "   "
+                )
+            )
+            add(
+                ControlElement.Touchpad(
+                    id = "tp_bad",
+                    cx = 0.5f,
+                    cy = 0.2f,
+                    width = 0.3f,
+                    height = 0.2f,
+                    label = "",
+                    pulseDurationMs = -100L
+                )
+            )
+            // Add 70 extra buttons so total = 73 > TouchRouter.MAX_CONTROLS (64)
+            for (i in 0 until 70) {
+                add(
+                    ControlElement.Button(
+                        id = "btn_$i",
+                        cx = 0.5f,
+                        cy = 0.5f,
+                        width = 0.1f,
+                        height = 0.1f,
+                        button = GamepadButton.SOUTH,
+                        label = "A"
+                    )
+                )
+            }
+        }
+        val oversized = GamepadLayout(
+            id = BuiltInPresets.XBOX.id, // built-in ID collision
+            name = "   ",
+            isBuiltIn = true,
+            opacity = 0.0f,
+            controls = rawControls
+        )
+        // Encode directly bypassing sanitizeUserLayout to simulate hostile external JSON
+        val hostileJson = LayoutJsonCodec.json.encodeToString(GamepadLayout.serializer(), oversized)
+
+        val decoded = LayoutJsonCodec.decodeExport(hostileJson).getOrThrow()
+        assertFalse(decoded.isBuiltIn)
+        assertEquals("Custom Layout", decoded.name)
+        assertEquals(GamepadLayout.MIN_OPACITY, decoded.opacity, 0.001f)
+        assertEquals(TouchRouter.MAX_CONTROLS, decoded.controls.size)
+
+        val stick = decoded.controls[0] as ControlElement.Stick
+        assertEquals("ctrl_0", stick.id)
+        assertEquals(0f, stick.cx, 0.001f)
+        assertEquals(1f, stick.cy, 0.001f)
+        assertTrue(stick.width in 0.04f..1.0f)
+        assertTrue(stick.height in 0.04f..1.0f)
+        assertTrue(stick.throwRadius in 0.05f..0.35f)
+        assertEquals(0.45f, stick.deadzone!!, 0.001f)
+
+        val turbo = decoded.controls[1] as ControlElement.TurboButton
+        assertEquals(ControlElement.TurboButton.MAX_RATE_HZ, turbo.rateHz)
+        assertEquals("Turbo", turbo.label)
+
+        val touchpad = decoded.controls[2] as ControlElement.Touchpad
+        assertEquals(ControlElement.Touchpad.MIN_PULSE_MS, touchpad.pulseDurationMs)
+        assertEquals("Touchpad", touchpad.label)
+
+        // Empty and >2 MB payloads are rejected gracefully
+        assertTrue(LayoutJsonCodec.decodeExport("   ").isFailure)
+        assertTrue(LayoutJsonCodec.decodeExport("a".repeat(2 * 1024 * 1024 + 1)).isFailure)
     }
 }
