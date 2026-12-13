@@ -48,14 +48,18 @@ class BluetoothHidService : Service(), GamepadTransport {
         Thread(r, "EasyPad-HidCallback").apply { isDaemon = true }
     }
     private val safeCallbackExecutor = Executor { command ->
-        if (!callbackExecutorService.isShutdown) {
-            try {
-                callbackExecutorService.execute(command)
-            } catch (_: RejectedExecutionException) {
-                // Gracefully drop late post-teardown Binder callbacks
+        if (isDestroyed || callbackExecutorService.isShutdown) return@Executor
+        try {
+            callbackExecutorService.execute {
+                if (!isDestroyed) {
+                    command.run()
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            // Gracefully drop late post-teardown Binder callbacks
         }
     }
+
 
     private var bluetoothManager: BluetoothManager? = null
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -130,8 +134,8 @@ class BluetoothHidService : Service(), GamepadTransport {
 
         override fun onServiceDisconnected(profile: Int) {
             if (profile == BluetoothProfile.HID_DEVICE) {
-                sendThread.stop()
                 hidDevice = null
+                sendThread.stop()
                 proxyRequested = false
                 isAppRegistered = false
                 connectedHost = null
@@ -146,6 +150,7 @@ class BluetoothHidService : Service(), GamepadTransport {
 
     private val hidCallback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (isDestroyed || (registered && hidDevice == null)) return
             isAppRegistered = registered
             if (registered) {
                 if (connectedHost == null && _connectionState.value !is TransportConnectionState.Connecting) {
@@ -163,11 +168,14 @@ class BluetoothHidService : Service(), GamepadTransport {
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice?, state: Int) {
+            if (isDestroyed) return
             when (state) {
                 BluetoothProfile.STATE_CONNECTING -> {
+                    if (hidDevice == null) return
                     _connectionState.value = TransportConnectionState.Connecting(device?.name ?: "Host")
                 }
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (hidDevice == null) return
                     connectedHost = device
                     currentState = GamepadState.NEUTRAL
                     telemetry.reset()
@@ -176,8 +184,20 @@ class BluetoothHidService : Service(), GamepadTransport {
                         hostAddress = device?.address ?: ""
                     )
                     sendThread.start()
+                    if (isDestroyed || hidDevice == null) {
+                        sendThread.stop()
+                        connectedHost = null
+                        if (!isDestroyed) {
+                            _connectionState.value = HidConnectionStateMachine.resolveIdleState(
+                                isBluetoothEnabled = bluetoothAdapter?.isEnabled == true,
+                                isAppRegistered = isAppRegistered
+                            )
+                        }
+                        return
+                    }
                     sendThread.sendBaselineNeutral()
                 }
+
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val transition = HidConnectionStateMachine.onHostDisconnected(
                         currentState = _connectionState.value,
@@ -312,20 +332,22 @@ class BluetoothHidService : Service(), GamepadTransport {
     }
 
     private fun handleBluetoothOff() {
+        val dev = hidDevice
+        hidDevice = null
         sendThread.stop()
         currentState = GamepadState.NEUTRAL
         connectedHost = null
         proxyRequested = false
         isAppRegistered = false
-        hidDevice?.let {
+        dev?.let {
             try {
                 bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it)
             } catch (_: Throwable) {
             }
         }
-        hidDevice = null
         _connectionState.value = TransportConnectionState.BluetoothOff
     }
+
 
     private fun registerHidApp() {
         val dev = hidDevice ?: return
@@ -492,6 +514,7 @@ class BluetoothHidService : Service(), GamepadTransport {
         hidDevice?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it) }
         hidDevice = null
         connectedHost = null
+        sendThread.stop()
         if (isForeground) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             isForeground = false
