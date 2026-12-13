@@ -66,9 +66,9 @@ import io.github.pilarpaladin.easypad.transport.LatencyTelemetry
 import io.github.pilarpaladin.easypad.transport.TransportConnectionState
 import kotlinx.coroutines.launch
 
-enum class ActivePanel { NONE, CONNECTION, MENU }
+enum class ActivePanel { NONE, CONNECTION, MENU, FEATURES, PROFILES }
 
-enum class MenuPage { ROOT, LAYOUT, MOTION, VOLUME_KEYS, HAPTICS, ABOUT }
+enum class MenuPage { ROOT, LAYOUT, ABOUT }
 
 @Composable
 fun ChromeOverlay(
@@ -122,18 +122,17 @@ fun ChromeOverlay(
     }
 
     BackHandler(enabled = activePanel != ActivePanel.NONE) {
-        if (activePanel == ActivePanel.MENU && menuPage != MenuPage.ROOT) {
-            menuPage = MenuPage.ROOT
-        } else {
-            activePanel = ActivePanel.NONE
+        when {
+            activePanel == ActivePanel.MENU && menuPage != MenuPage.ROOT -> menuPage = MenuPage.ROOT
+            else -> activePanel = ActivePanel.NONE
         }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val panelMaxHeight = (maxHeight - 64.dp).coerceAtLeast(120.dp)
-        val anyPanelOpen = activePanel != ActivePanel.NONE
+        val isDropdownOpen = activePanel == ActivePanel.CONNECTION || activePanel == ActivePanel.MENU
 
-        if (anyPanelOpen) {
+        if (isDropdownOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -157,7 +156,7 @@ fun ChromeOverlay(
             ) {
                 val (dotColor, statusText) = statusVisuals(connectionState)
                 HoldToOpenPill(
-                    singleTapAllowed = anyPanelOpen,
+                    singleTapAllowed = isDropdownOpen,
                     onConfirmHaptic = onMenuConfirmHaptic,
                     onToggle = {
                         activePanel = if (activePanel == ActivePanel.CONNECTION) {
@@ -182,7 +181,7 @@ fun ChromeOverlay(
                 }
 
                 HoldToOpenPill(
-                    singleTapAllowed = anyPanelOpen,
+                    singleTapAllowed = isDropdownOpen,
                     onConfirmHaptic = onMenuConfirmHaptic,
                     onToggle = {
                         if (activePanel == ActivePanel.MENU) {
@@ -198,7 +197,7 @@ fun ChromeOverlay(
                 }
             }
 
-            if (anyPanelOpen) {
+            if (isDropdownOpen) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
@@ -238,13 +237,14 @@ fun ChromeOverlay(
                                 when (menuPage) {
                                     MenuPage.ROOT -> MenuRootContent(
                                         activeLayoutName = activeLayout.name,
-                                        motionStatusLabel = when {
-                                            tiltSteeringConfig.enabled && isTiltAvailable -> "Tilt"
-                                            gyroConfig.enabled && isGyroAvailable -> "Gyro"
-                                            else -> "Off"
-                                        },
-                                        volumeStatusLabel = volumeButtonConfig.summaryLabel(),
-                                        hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable,
+                                        featuresStatusLabel = featuresSummaryLabel(
+                                            tiltEnabled = tiltSteeringConfig.enabled && isTiltAvailable,
+                                            gyroEnabled = gyroConfig.enabled && isGyroAvailable,
+                                            volumeEnabled = volumeButtonConfig.enabled,
+                                            hapticsEnabled = hapticsConfig.enabled && isVibratorAvailable
+                                        ),
+                                        onOpenProfiles = { activePanel = ActivePanel.PROFILES },
+                                        onOpenFeatures = { activePanel = ActivePanel.FEATURES },
                                         onOpenPage = { menuPage = it },
                                         onQuitApp = {
                                             activePanel = ActivePanel.NONE
@@ -283,26 +283,6 @@ fun ChromeOverlay(
                                         onDeleteLayout = onDeleteLayout,
                                         onImportLayout = onImportLayout
                                     )
-                                    MenuPage.MOTION -> MotionSettingsPanel(
-                                        config = gyroConfig,
-                                        isHardwareAvailable = isGyroAvailable,
-                                        tiltConfig = tiltSteeringConfig,
-                                        isTiltAvailable = isTiltAvailable,
-                                        tiltSensorSource = tiltSensorSource,
-                                        onConfigChanged = onGyroConfigChanged,
-                                        onTiltConfigChanged = onTiltSteeringConfigChanged,
-                                        onRecenterTilt = onRecenterTiltSteering
-                                    )
-                                    MenuPage.VOLUME_KEYS -> VolumeButtonSettingsPanel(
-                                        config = volumeButtonConfig,
-                                        onConfigChanged = onVolumeButtonConfigChanged
-                                    )
-                                    MenuPage.HAPTICS -> HapticsSettingsPanel(
-                                        config = hapticsConfig,
-                                        isHardwareAvailable = isVibratorAvailable,
-                                        onConfigChanged = onHapticsConfigChanged,
-                                        onTestPulse = onTestHapticPulse
-                                    )
                                     MenuPage.ABOUT -> AboutPanel(
                                         versionName = appVersionName,
                                         telemetrySummary = telemetrySummary,
@@ -311,10 +291,35 @@ fun ChromeOverlay(
                                 }
                             }
                         }
-                        ActivePanel.NONE -> {}
+                        ActivePanel.FEATURES, ActivePanel.PROFILES, ActivePanel.NONE -> {}
                     }
                 }
             }
+        }
+
+        when (activePanel) {
+            ActivePanel.FEATURES -> FeaturesSheet(
+                gyroConfig = gyroConfig,
+                isGyroAvailable = isGyroAvailable,
+                tiltSteeringConfig = tiltSteeringConfig,
+                isTiltAvailable = isTiltAvailable,
+                tiltSensorSource = tiltSensorSource,
+                volumeButtonConfig = volumeButtonConfig,
+                hapticsConfig = hapticsConfig,
+                isVibratorAvailable = isVibratorAvailable,
+                onGyroConfigChanged = onGyroConfigChanged,
+                onTiltSteeringConfigChanged = onTiltSteeringConfigChanged,
+                onRecenterTiltSteering = onRecenterTiltSteering,
+                onVolumeButtonConfigChanged = onVolumeButtonConfigChanged,
+                onHapticsConfigChanged = onHapticsConfigChanged,
+                onTestHapticPulse = onTestHapticPulse,
+                onDismiss = { activePanel = ActivePanel.NONE }
+            )
+            ActivePanel.PROFILES -> ProfilesSheet(
+                activeLayoutName = activeLayout.name,
+                onDismiss = { activePanel = ActivePanel.NONE }
+            )
+            ActivePanel.NONE, ActivePanel.CONNECTION, ActivePanel.MENU -> {}
         }
     }
 }
@@ -406,20 +411,34 @@ private fun HoldToOpenPill(
 @Composable
 private fun MenuRootContent(
     activeLayoutName: String,
-    motionStatusLabel: String,
-    volumeStatusLabel: String,
-    hapticsEnabled: Boolean,
+    featuresStatusLabel: String,
+    onOpenProfiles: () -> Unit,
+    onOpenFeatures: () -> Unit,
     onOpenPage: (MenuPage) -> Unit,
     onQuitApp: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MenuNavRow("Profiles", "Coming Soon") { onOpenProfiles() }
         MenuNavRow("Layout", activeLayoutName) { onOpenPage(MenuPage.LAYOUT) }
-        MenuNavRow("Motion", motionStatusLabel) { onOpenPage(MenuPage.MOTION) }
-        MenuNavRow("Volume Buttons", volumeStatusLabel) { onOpenPage(MenuPage.VOLUME_KEYS) }
-        MenuNavRow("Haptics", if (hapticsEnabled) "On" else "Off") { onOpenPage(MenuPage.HAPTICS) }
+        MenuNavRow("Features", featuresStatusLabel) { onOpenFeatures() }
         MenuNavRow("About", "HID & Info") { onOpenPage(MenuPage.ABOUT) }
         MenuNavRow("Quit", "Disconnect & Exit", accentColor = Color(0xFF9AA0B0)) { onQuitApp() }
     }
+}
+
+private fun featuresSummaryLabel(
+    tiltEnabled: Boolean,
+    gyroEnabled: Boolean,
+    volumeEnabled: Boolean,
+    hapticsEnabled: Boolean
+): String {
+    val active = buildList {
+        if (tiltEnabled) add("Tilt")
+        if (gyroEnabled) add("Gyro")
+        if (volumeEnabled) add("Keys")
+        if (hapticsEnabled) add("Haptics")
+    }
+    return if (active.isEmpty()) "Configure" else active.joinToString(" · ")
 }
 
 @Composable

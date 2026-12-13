@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,67 @@ fun MotionSettingsPanel(
     onTiltConfigChanged: (TiltSteeringConfig) -> Unit,
     onRecenterTilt: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        if (maxWidth >= 600.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GyroSettingsSection(
+                        config = config,
+                        isHardwareAvailable = isHardwareAvailable,
+                        onConfigChanged = onConfigChanged
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TiltSettingsSection(
+                        tiltConfig = tiltConfig,
+                        isTiltAvailable = isTiltAvailable,
+                        tiltSensorSource = tiltSensorSource,
+                        onTiltConfigChanged = onTiltConfigChanged,
+                        onRecenterTilt = onRecenterTilt
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GyroSettingsSection(
+                    config = config,
+                    isHardwareAvailable = isHardwareAvailable,
+                    onConfigChanged = onConfigChanged
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0xFF2E323D))
+                )
+                TiltSettingsSection(
+                    tiltConfig = tiltConfig,
+                    isTiltAvailable = isTiltAvailable,
+                    tiltSensorSource = tiltSensorSource,
+                    onTiltConfigChanged = onTiltConfigChanged,
+                    onRecenterTilt = onRecenterTilt
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GyroSettingsSection(
+    config: GyroConfig,
+    isHardwareAvailable: Boolean,
+    onConfigChanged: (GyroConfig) -> Unit
+) {
         // --- FPS Rate Gyro Section ---
         if (!isHardwareAvailable) {
             Text(
@@ -104,14 +165,16 @@ fun MotionSettingsPanel(
                 onCheckedChange = { onConfigChanged(config.copy(invertY = it)) }
             )
         }
+}
 
-        // Subtle section separator
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color(0xFF2E323D))
-        )
+@Composable
+private fun TiltSettingsSection(
+    tiltConfig: TiltSteeringConfig,
+    isTiltAvailable: Boolean,
+    tiltSensorSource: String,
+    onTiltConfigChanged: (TiltSteeringConfig) -> Unit,
+    onRecenterTilt: () -> Unit
+) {
 
         // --- Tilt Steering Section ---
         if (!isTiltAvailable) {
@@ -279,7 +342,6 @@ fun MotionSettingsPanel(
                 Text("Recenter", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-    }
 }
 
 @Composable
