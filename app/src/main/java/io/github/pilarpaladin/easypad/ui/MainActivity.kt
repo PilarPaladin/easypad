@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -23,6 +25,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -133,6 +136,10 @@ class MainActivity : ComponentActivity() {
     private var isWindowFocused by mutableStateOf(true)
     private var isPanelOpen by mutableStateOf(false)
     private var showHowToConnect by mutableStateOf(false)
+    private var hasRequiredBtPermissions by mutableStateOf(true)
+    private var onboardingDismissedThisSession by mutableStateOf(false)
+    private var btPermissionRequestedThisSession by mutableStateOf(false)
+    private var btPermissionPermanentlyDenied by mutableStateOf(false)
     private var isBound = false
     private var isHydrated by mutableStateOf(false)
     private var corruptProfilesNotice by mutableStateOf<String?>(null)
@@ -192,6 +199,7 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        refreshBluetoothPermissionState(afterRequest = true)
         hidService?.let { svc ->
             svc.initializeHid()
             bondedDevices = svc.getBondedDevices()
@@ -277,6 +285,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        refreshBluetoothPermissionState(afterRequest = false)
 
         hapticsEngine = LocalHapticsEngine(this).also { it.config = hapticsConfig }
         gyroController = GyroSensorController(this) { dx, dy ->
@@ -368,7 +377,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isEditing = editingLayout != null
-                val anyPanelOpen = isPanelOpen || showHowToConnect
+                val showBtOnboarding = !hasRequiredBtPermissions && !onboardingDismissedThisSession
+                val anyPanelOpen = isPanelOpen || showHowToConnect || showBtOnboarding
                 var showExitLockPill by remember { mutableStateOf(false) }
 
                 LaunchedEffect(exitLockHintNonce) {
@@ -699,11 +709,25 @@ class MainActivity : ComponentActivity() {
                                     telemetrySnapshot = service?.telemetry?.snapshotSummary()
                                 }
                             },
+                            onBlockedStatusTap = {
+                                neutralizeAllInputs(recenterTilt = false)
+                                when (connState) {
+                                    is TransportConnectionState.PermissionRequired -> triggerBluetoothPermissionFlow()
+                                    is TransportConnectionState.BluetoothOff -> {
+                                        try {
+                                            enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                        } catch (_: SecurityException) {
+                                            triggerBluetoothPermissionFlow()
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            },
                             connectionPanelContent = {
                                 ConnectionPanel(
                                     state = connState,
                                     bondedDevices = bondedDevices,
-                                    onRequestPermissions = { requestBtPermissions() },
+                                    onRequestPermissions = { triggerBluetoothPermissionFlow() },
                                     onEnableBluetooth = {
                                         enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                                     },
@@ -726,6 +750,14 @@ class MainActivity : ComponentActivity() {
                     if (showHowToConnect) {
                         HowToConnectPanel(
                             onDismiss = { showHowToConnect = false }
+                        )
+                    }
+
+                    if (showBtOnboarding) {
+                        BluetoothPermissionOnboardingModal(
+                            permanentlyDenied = btPermissionPermanentlyDenied,
+                            onGrantPermission = { triggerBluetoothPermissionFlow() },
+                            onNotNow = { onboardingDismissedThisSession = true }
                         )
                     }
 
@@ -1063,6 +1095,55 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasRequiredBluetoothPermissions(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val connectGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+        val advertiseGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.BLUETOOTH_ADVERTISE
+        ) == PackageManager.PERMISSION_GRANTED
+        return connectGranted && advertiseGranted
+    }
+
+    private fun refreshBluetoothPermissionState(afterRequest: Boolean) {
+        val granted = hasRequiredBluetoothPermissions()
+        hasRequiredBtPermissions = granted
+        if (granted) {
+            btPermissionPermanentlyDenied = false
+            onboardingDismissedThisSession = false
+        } else if (afterRequest && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val showConnectRationale = shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+            val showAdvertiseRationale = shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_ADVERTISE)
+            if (btPermissionRequestedThisSession && !showConnectRationale && !showAdvertiseRationale) {
+                btPermissionPermanentlyDenied = true
+            }
+        }
+    }
+
+    private fun triggerBluetoothPermissionFlow() {
+        if (btPermissionPermanentlyDenied) {
+            openAppSettings()
+        } else {
+            btPermissionRequestedThisSession = true
+            requestBtPermissions()
+        }
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Unable to open app settings", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun requestBtPermissions() {
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1112,7 +1193,8 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && !showHowToConnect && editingLayout == null
+            val showBtOnboarding = !hasRequiredBtPermissions && !onboardingDismissedThisSession
+            val gameplayActive = isResumed && isWindowFocused && !isPanelOpen && !showHowToConnect && !showBtOnboarding && editingLayout == null
             val releaseRunnable = if (code == KeyEvent.KEYCODE_VOLUME_UP) {
                 releaseVolUpRunnable
             } else {
@@ -1175,6 +1257,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         isResumed = true
         isWindowFocused = hasWindowFocus()
+        refreshBluetoothPermissionState(afterRequest = false)
+        hidService?.let { svc ->
+            svc.initializeHid()
+            bondedDevices = svc.getBondedDevices()
+        }
     }
 
     override fun onDestroy() {

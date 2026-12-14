@@ -125,6 +125,7 @@ fun ChromeOverlay(
     onOpenGitHub: () -> Unit,
     onQuitApp: () -> Unit,
     onActivePanelChanged: (ActivePanel) -> Unit,
+    onBlockedStatusTap: () -> Unit = {},
     connectionPanelContent: @Composable () -> Unit
 ) {
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
@@ -175,14 +176,20 @@ fun ChromeOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val (dotColor, statusText) = statusVisuals(connectionState)
+                val isBlockedStatus = connectionState is TransportConnectionState.PermissionRequired ||
+                    connectionState is TransportConnectionState.BluetoothOff
                 HoldToOpenPill(
-                    singleTapAllowed = isDropdownOpen,
+                    singleTapAllowed = isDropdownOpen || isBlockedStatus,
                     onConfirmHaptic = onMenuConfirmHaptic,
                     onToggle = {
-                        activePanel = if (activePanel == ActivePanel.CONNECTION) {
-                            ActivePanel.NONE
+                        if (isBlockedStatus && !isDropdownOpen) {
+                            onBlockedStatusTap()
                         } else {
-                            ActivePanel.CONNECTION
+                            activePanel = if (activePanel == ActivePanel.CONNECTION) {
+                                ActivePanel.NONE
+                            } else {
+                                ActivePanel.CONNECTION
+                            }
                         }
                     }
                 ) {
